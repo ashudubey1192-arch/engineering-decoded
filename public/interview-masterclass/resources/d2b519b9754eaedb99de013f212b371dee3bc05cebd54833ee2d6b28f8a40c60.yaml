@@ -1,0 +1,17 @@
+images:
+  gateway: trade-lab/gateway:1.0
+  authentication: trade-lab/authentication:1.0
+  trade-service: trade-lab/trade-service:1.0
+  notification: trade-lab/notification:1.0
+config:
+  DB_URL: jdbc:postgresql://postgresql:5432/trades
+  REDIS_HOST: redis
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  JWT_ISSUER_URI: http://authentication:8080
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: 'true'
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus,info
+  SERVER_SHUTDOWN: graceful
+statefulLab: true
+ingress: true
+serviceMonitor: false

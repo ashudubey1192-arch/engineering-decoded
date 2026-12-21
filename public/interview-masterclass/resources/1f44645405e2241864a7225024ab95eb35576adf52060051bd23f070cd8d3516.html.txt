@@ -1,0 +1,747 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Java • Design lab 17.2</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:980px;background:#f5f6f2;color:#152f39;font:16px/1.55 system-ui;padding:18px}header,pre{background:#102f3d;color:#e3f7ef;border-radius:14px;padding:22px}h1{font-size:clamp(25px,5vw,43px);margin:6px 0}small,b,summary{color:#076e65}header small{color:#8ce0c7;letter-spacing:2px}select,button{font:inherit;border:1px solid #96bcb6;border-radius:8px;background:white;padding:9px;max-width:100%;cursor:pointer}nav{position:sticky;top:0;background:#f5f6f2;padding:10px 0;z-index:2}select{width:100%}section,details{padding:16px;background:white;border:1px solid #dee6e2;border-radius:12px;margin:10px 0}summary{cursor:pointer;font-weight:650}pre{overflow:auto;font:14px/1.6 monospace}svg{width:100%;font:15px monospace;text-anchor:middle}rect{fill:#dbf3eb}path,line{stroke:#246764;fill:none;stroke-width:1.6}text{fill:#123846}g.active text{fill:#ba4900;font-weight:bold}g.active path{stroke:#df640c;stroke-width:3}p{margin:6px 0 14px}h2{margin:5px 0}article[hidden]{display:none}ol{padding-left:24px}li{padding:4px}li.active{background:#fff1de}code{font-weight:bold}h3{font-size:17px}button:hover{background:#dbf3eb}
+</style><header><small>JAVA 21 &nbsp; / &nbsp; MODULE 17.2</small><h1>Low-level design lab</h1>11 systems · 22 diagrams · 22 interview drills</header>
+<p>Start by stating the invariant. Walk the calls, predict the failure, then inspect the test. All examples run in one JVM. Prices and amounts are illustrative. The examples use in-memory state with no external services.</p>
+<nav><select aria-label="Choose a system" onchange="show(this.selectedIndex)"><option>17.13  ·  Task scheduler</option><option>17.14  ·  Thread pool</option><option>17.15  ·  LRU cache</option><option>17.16  ·  Distributed cache client</option><option>17.17  ·  Banking transaction system</option><option>17.18  ·  Stock exchange order book</option><option>17.19  ·  Trade matching engine</option><option>17.20  ·  Risk calculation system</option><option>17.21  ·  Batch processing engine</option><option>17.22  ·  Rule engine</option><option>17.23  ·  Event processing framework</option></select></nav><article hidden><small>P2 &nbsp; / &nbsp; 1 OF 11</small><h2>17.13  ·  Task scheduler</h2>
+ <section><b>Functional requirements</b><p>Run once or repeat after completion. Support cancellation.</p><b>Non-functional requirements</b><p>Avoid overlapping executions of one periodic registration. Allow unrelated jobs to overlap.</p><b>Interface contract</b><p>schedule(job, delay, repeat) returns a future. Zero repeat means one shot. Close from an external thread.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">TimerService</text><text x="132.0" y="61" font-size="13">schedule, close</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">ScheduledThreadPoolExecutor</text><text x="587.0" y="61" font-size="13">scheduleWithFixedDelay</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">owns</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">TimerService</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">ScheduledThreadPoolExecutor</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">schedule</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">scheduleWithFixedDelay</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">ScheduledFuture</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">future</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>schedule J</li><li>enqueue delay 0</li><li>run 30 ms</li><li>wait 10 ms</li><li>start at 40 ms</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Facade and Command. Runnable isolates the work from timing. Inject a scheduling port for a fake clock.</p><b>Concurrency</b><p>Two workers share an unbounded delay queue. A long job can delay due work. Cancel(false) lets active work finish.</p><b>Error handling</b><p>Negative durations fail validation. Overflow can fail conversion. A thrown exception stops recurrence and reaches Future.get.</p><b>Performance and trade-offs</b><p>Heap insertion O(log n), space O(n). Fixed delay avoids catch-up bursts but drifts.</p></section><details><summary>Java implementation</summary><pre>    static final class TimerService implements AutoCloseable {
+        private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(2);
+        TimerService() {
+            timer.setRemoveOnCancelPolicy(true);
+            timer.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        }
+        ScheduledFuture&lt;?&gt; schedule(Runnable job, Duration delay, Duration repeat) {
+            require(!delay.isNegative() &amp;&amp; !repeat.isNegative());
+            long d = delay.toNanos();
+            return repeat.isZero() ? timer.schedule(job,d,TimeUnit.NANOSECONDS)
+                : timer.scheduleWithFixedDelay(job,d,repeat.toNanos(),TimeUnit.NANOSECONDS);
+        }
+        public void close() { timer.close(); }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testTimerService() throws Exception {
+        try (var t = new TimerService()) {
+            var count = new CountDownLatch(2);
+            var f = t.schedule(count::countDown, Duration.ZERO, Duration.ofMillis(2));
+            check(count.await(3,TimeUnit.SECONDS) &amp;&amp; f.cancel(false));
+            var bad = t.schedule(() -&gt; { throw new ArithmeticException(); },Duration.ZERO,Duration.ZERO);
+            try { bad.get(); throw new AssertionError(); }
+            catch (ExecutionException e) { check(e.getCause() instanceof ArithmeticException); }
+        }
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>How would fixed rate differ?</summary>It targets the original cadence. A late execution may be followed immediately by another without overlapping itself.</details><details><summary>How would two nodes coordinate?</summary>Store due times durably. Lease jobs with fencing tokens checked by the sink and deduplicate by occurrence ID.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 2 OF 11</small><h2>17.14  ·  Thread pool</h2>
+ <section><b>Functional requirements</b><p>Accept result-bearing jobs, reject overload and drain on close.</p><b>Non-functional requirements</b><p>Cap active and waiting tasks independently. Fail fast on saturation.</p><b>Interface contract</b><p>submit returns a Future or throws immediately. Call close outside workers. Tasks must terminate for close to finish.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Pool</text><text x="132.0" y="61" font-size="13">submit, close</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">ThreadPoolExecutor</text><text x="587.0" y="61" font-size="13">submit</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">owns</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Pool</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">ThreadPoolExecutor</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">submit</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">submit callable</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">Future</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">future</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>submit A</li><li>occupy worker</li><li>submit B</li><li>queue B</li><li>reject C</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Facade and Strategy. Callable owns computation. Replace AbortPolicy through a constructor parameter to vary overload handling.</p><b>Concurrency</b><p>Submitting a child and waiting for it inside the only worker can deadlock. Compose work outside the pool.</p><b>Error handling</b><p>Handle rejection at admission. Inspect ExecutionException for task failure. Preserve interruption when callers cannot propagate it.</p><b>Performance and trade-offs</b><p>Queue operations O(1), storage O(workers + capacity) excluding job payloads. Bounded queues shift overload to clients.</p></section><details><summary>Java implementation</summary><pre>    static final class Pool implements AutoCloseable {
+        private final ThreadPoolExecutor workers;
+        Pool(int n, int capacity) {
+            require(n&gt;0 &amp;&amp; capacity&gt;0);
+            workers = new ThreadPoolExecutor(n,n,0,TimeUnit.SECONDS,
+                new ArrayBlockingQueue&lt;&gt;(capacity), new ThreadPoolExecutor.AbortPolicy());
+        }
+        &lt;T&gt; Future&lt;T&gt; submit(Callable&lt;T&gt; job) { return workers.submit(job); }
+        public void close() { workers.close(); }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testPool() throws Exception {
+        var p = new Pool(1,1);
+        var gate = new CountDownLatch(1);
+        try (p) {
+            var a = p.submit(() -&gt; { gate.await(); return 1; });
+            Future&lt;Integer&gt; b;
+            try {
+                b = p.submit(() -&gt; 2);
+                expect(RejectedExecutionException.class, () -&gt; p.submit(() -&gt; 3));
+            } finally { gate.countDown(); }
+            check(a.get()+b.get()==3);
+        }
+        expect(RejectedExecutionException.class, () -&gt; p.submit(() -&gt; 4));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>Why avoid CallerRuns here?</summary>It can block a latency-sensitive producer and allows work outside the configured workers.</details><details><summary>How do you choose capacity?</summary>Start from sustainable throughput times acceptable queue delay. Check tail latency and retained bytes under burst load.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 3 OF 11</small><h2>17.15  ·  LRU cache</h2>
+ <section><b>Functional requirements</b><p>Read, update and evict the least recently used entry.</p><b>Non-functional requirements</b><p>Keep at most K entries after each call. Maintain exact recency.</p><b>Interface contract</b><p>get returns Optional. A hit and an overwrite both promote. Keys must have stable equality.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Lru</text><text x="132.0" y="61" font-size="13">get, put</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">LinkedHashMap</text><text x="587.0" y="61" font-size="13">get, pollFirstEntry</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">owns</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Lru</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">LinkedHashMap</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">get A</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">get and promote A</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">value 1</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">Optional</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>put A then B</li><li>order A B</li><li>get A</li><li>order B A</li><li>put C evicts B</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Composition and encapsulation. The map owns ordering. Extract a separate admission policy if one-hit scans pollute the cache.</p><b>Concurrency</b><p>A hit relinks nodes. A shared read lock would permit concurrent structural changes. One monitor serializes all hits.</p><b>Error handling</b><p>Reject nulls and nonpositive capacity. A miss returns empty. Mutable values require independent protection.</p><b>Performance and trade-offs</b><p>Expected O(1) per operation, O(K) entries. Exact global order creates contention.</p></section><details><summary>Java implementation</summary><pre>    static final class Lru&lt;K,V&gt; {
+        private final int limit;
+        private final LinkedHashMap&lt;K,V&gt; items = new LinkedHashMap&lt;&gt;(16,.75f,true);
+        Lru(int limit) { require(limit&gt;0); this.limit=limit; }
+        synchronized Optional&lt;V&gt; get(K key) {
+            return Optional.ofNullable(items.get(Objects.requireNonNull(key)));
+        }
+        synchronized void put(K key,V value) {
+            items.put(Objects.requireNonNull(key),Objects.requireNonNull(value));
+            if (items.size()&gt;limit) items.pollFirstEntry();
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testLru() {
+        var c = new Lru&lt;String,Integer&gt;(2);
+        c.put(&quot;A&quot;,1); c.put(&quot;B&quot;,2); check(c.get(&quot;A&quot;).orElseThrow()==1);
+        c.put(&quot;C&quot;,3); check(c.get(&quot;B&quot;).isEmpty());
+        c.put(&quot;A&quot;,4); check(c.get(&quot;A&quot;).orElseThrow()==4);
+        expect(IllegalArgumentException.class, () -&gt; new Lru&lt;&gt;(0));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>Why not a concurrent map alone?</summary>Lookup safety does not coordinate list movement with eviction. Both structures must agree after each operation.</details><details><summary>How would you add TTL?</summary>Store an expiry deadline from a monotonic clock. Check it before returning a hit and sweep expired entries to reclaim space.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 4 OF 11</small><h2>17.16  ·  Distributed cache client</h2>
+ <section><b>Functional requirements</b><p>Route string reads and writes to a fixed ordered shard list. MemoryNode simulates each endpoint.</p><b>Non-functional requirements</b><p>Same topology and key must select the same owner. Keep misses distinct from outages.</p><b>Interface contract</b><p>Node.read returns Optional. Node.write replaces one value. All clients must share the same node order.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">CacheClient</text><text x="132.0" y="61" font-size="13">read, write</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Node</text><text x="587.0" y="61" font-size="13">read, write</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">routes to 1..*</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">CacheClient</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Node</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">write A</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">write on node 1</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">stored</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">done</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>write A</li><li>65 mod 2 = 1</li><li>store on node 1</li><li>read A</li><li>return 1</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Proxy and Adapter. Client and test endpoint implement Node. Supply a transport adapter with deadlines for remote access.</p><b>Concurrency</b><p>Immutable membership permits concurrent routing. Each endpoint must be thread safe. Separate reads and writes have no joint atomicity.</p><b>Error handling</b><p>Propagate node errors. Avoid blind retries of stale writes. A timeout may follow a successful write.</p><b>Performance and trade-offs</b><p>Routing O(1) after hashing, first string hash O(length). O(nodes) client state. Modulo remaps many keys on resize.</p></section><details><summary>Java implementation</summary><pre>    interface Node {
+        Optional&lt;String&gt; read(String key);
+        void write(String key,String value);
+    }
+    static final class MemoryNode implements Node {
+        private final Map&lt;String,String&gt; data = new ConcurrentHashMap&lt;&gt;();
+        public Optional&lt;String&gt; read(String k) { return Optional.ofNullable(data.get(k)); }
+        public void write(String k,String v) { data.put(k,v); }
+    }
+    static final class CacheClient implements Node {
+        private final List&lt;Node&gt; nodes;
+        CacheClient(List&lt;Node&gt; nodes) {
+            this.nodes=List.copyOf(nodes); require(!this.nodes.isEmpty());
+        }
+        private Node owner(String k) {
+            return nodes.get(Math.floorMod(k.hashCode(), nodes.size()));
+        }
+        public Optional&lt;String&gt; read(String k) { return owner(k).read(k); }
+        public void write(String k,String v) { owner(k).write(k,v); }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testCacheClient() {
+        var x=new MemoryNode(); var y=new MemoryNode();
+        var c=new CacheClient(List.of(x,y));
+        c.write(&quot;A&quot;,&quot;1&quot;); c.write(&quot;B&quot;,&quot;2&quot;);
+        check(y.read(&quot;A&quot;).isPresent() &amp;&amp; x.read(&quot;B&quot;).isPresent());
+        check(c.read(&quot;A&quot;).orElseThrow().equals(&quot;1&quot;) &amp;&amp; c.read(&quot;Z&quot;).isEmpty());
+        expect(IllegalArgumentException.class, () -&gt; new CacheClient(List.of()));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>How do you change membership?</summary>Version the routing table, use virtual nodes and migrate affected ranges with version checks before cutover.</details><details><summary>How do four instances handle missed invalidations?</summary>Track durable change offsets. Replay after reconnect and refresh from a snapshot if history expired.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 5 OF 11</small><h2>17.17  ·  Banking transaction system</h2>
+ <section><b>Functional requirements</b><p>Move positive integer minor units between existing accounts in one currency. Journal accepted IDs.</p><b>Non-functional requirements</b><p>Conserve total balance. Prevent overdrafts and duplicate postings within one process.</p><b>Interface contract</b><p>post returns true for a new transfer and false for an identical replay. Failed validations do not reserve IDs.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Bank</text><text x="132.0" y="61" font-size="13">post, balance</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Transfer</text><text x="587.0" y="61" font-size="13">from, to, amount</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">journals 0..*</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Bank</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Transfer</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">post X</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">read transfer fields</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">70 from A to B</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">true</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>post X for 70</li><li>check A has 100</li><li>compute B plus 70</li><li>record X</li><li>replay returns false</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Command and transaction boundary. Transfer carries immutable intent. Extract one transactional ledger port to keep storage details outside validation.</p><b>Concurrency</b><p>A single monitor protects checking, both writes and the journal. Readers see individual balances atomically. Two separate reads can span a transfer.</p><b>Error handling</b><p>Unknown accounts, insufficient funds and conflicting IDs fail before mutation. Checked addition catches overflow.</p><b>Performance and trade-offs</b><p>Expected O(1) per posting, O(accounts + IDs) memory. Global serialization simplifies correctness and limits throughput.</p></section><details><summary>Java implementation</summary><pre>    record Transfer(String from,String to,long amount) {}
+    static final class Bank {
+        private final Map&lt;String,Long&gt; balances;
+        private final Map&lt;String,Transfer&gt; journal=new HashMap&lt;&gt;();
+        Bank(Map&lt;String,Long&gt; initial) {
+            balances=new HashMap&lt;&gt;(Map.copyOf(initial));
+            balances.values().forEach(v -&gt; require(v&gt;=0));
+        }
+        synchronized long balance(String id) {
+            require(balances.containsKey(id)); return balances.get(id);
+        }
+        synchronized boolean post(String id,Transfer t) {
+            require(id!=null &amp;&amp; !id.isBlank() &amp;&amp; t.amount&gt;0 &amp;&amp; !t.from.equals(t.to));
+            if (journal.containsKey(id)) {
+                require(journal.get(id).equals(t)); return false;
+            }
+            long source=balance(t.from);
+            require(source&gt;=t.amount);
+            long target=Math.addExact(balance(t.to),t.amount);
+            balances.put(t.from,source-t.amount);
+            balances.put(t.to,target);
+            journal.put(id,t);
+            return true;
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testBank() throws Exception {
+        var b=new Bank(Map.of(&quot;A&quot;,100L,&quot;B&quot;,0L));
+        var t=new Transfer(&quot;A&quot;,&quot;B&quot;,70);
+        try(var e=Executors.newFixedThreadPool(2)) {
+            var a=e.submit(() -&gt; b.post(&quot;X&quot;,t));
+            var d=e.submit(() -&gt; b.post(&quot;X&quot;,t));
+            check(a.get() ^ d.get());
+        }
+        expect(IllegalArgumentException.class, () -&gt; b.post(&quot;Y&quot;,t));
+        expect(IllegalArgumentException.class, () -&gt; b.post(&quot;X&quot;,new Transfer(&quot;A&quot;,&quot;B&quot;,1)));
+        check(b.balance(&quot;A&quot;)==30 &amp;&amp; b.balance(&quot;B&quot;)==70);
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>What if the response is lost?</summary>Retry the same ID and compare the request. A durable design also stores the original result in the same transaction.</details><details><summary>How would you scale writes?</summary>Enforce a unique request ID, lock account rows in stable order and persist balanced ledger entries plus outbox atomically.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 6 OF 11</small><h2>17.18  ·  Stock exchange order book</h2>
+ <section><b>Functional requirements</b><p>Maintain price levels, top of book, reductions and cancellation for one symbol.</p><b>Non-functional requirements</b><p>Highest bid and lowest ask win. Equal prices preserve insertion order.</p><b>Interface contract</b><p>add requires a unique live ID. best returns an immutable order. cancel reports absence. Crossing checks belong to Matcher.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Book</text><text x="132.0" y="61" font-size="13">add, best, reduce, cancel</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Order</text><text x="587.0" y="61" font-size="13">id, buy, price, qty</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">indexes 0..*</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Book</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Order</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">reduce</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">withQty(2)</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">replacement order</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">done</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>add bid 2</li><li>append bid 3</li><li>reduce bid 2</li><li>keep 2 first</li><li>cancel 2 exposes 3</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Repository and value object. Book owns indexes. Immutable Order prevents callers mutating indexed prices. Add a read-only depth view for consumers.</p><b>Concurrency</b><p>One monitor protects both indexes. Replacing a value in insertion order preserves priority. Multiple method calls need an outer owner.</p><b>Error handling</b><p>Reject duplicates, invalid quantities and excessive reductions. Remove empty levels to avoid stale quotes.</p><b>Performance and trade-offs</b><p>O(log P) tree navigation per operation with expected constant level-map work. O(N + P) space. Extra ID index speeds cancellation.</p></section><details><summary>Java implementation</summary><pre>    record Order(long id,boolean buy,long price,long qty) {
+        Order { require(id&gt;0 &amp;&amp; price&gt;0 &amp;&amp; qty&gt;0); }
+        Order withQty(long q) { return new Order(id,buy,price,q); }
+    }
+    static final class Book {
+        private final TreeMap&lt;Long,LinkedHashMap&lt;Long,Order&gt;&gt; bids =
+            new TreeMap&lt;&gt;(Comparator.reverseOrder()), asks = new TreeMap&lt;&gt;();
+        private final Map&lt;Long,Order&gt; index=new HashMap&lt;&gt;();
+        private TreeMap&lt;Long,LinkedHashMap&lt;Long,Order&gt;&gt; side(boolean buy) {
+            return buy ? bids : asks;
+        }
+        synchronized Optional&lt;Order&gt; best(boolean buy) {
+            var levels=side(buy);
+            return levels.isEmpty()? Optional.empty():
+                Optional.of(levels.firstEntry().getValue().firstEntry().getValue());
+        }
+        synchronized void add(Order o) {
+            require(!index.containsKey(o.id));
+            side(o.buy).computeIfAbsent(o.price,k -&gt; new LinkedHashMap&lt;&gt;()).put(o.id,o);
+            index.put(o.id,o);
+        }
+        synchronized boolean cancel(long id) {
+            var o=index.remove(id);
+            if(o==null) return false;
+            var levels=side(o.buy);
+            var queue=levels.get(o.price);
+            queue.remove(id);
+            if(queue.isEmpty()) levels.remove(o.price);
+            return true;
+        }
+        synchronized void reduce(long id,long qty) {
+            var o=index.get(id);
+            require(o!=null &amp;&amp; qty&gt;0 &amp;&amp; qty&lt;=o.qty);
+            if(qty==o.qty) { cancel(id); return; }
+            var remaining=o.withQty(o.qty-qty);
+            side(o.buy).get(o.price).put(id,remaining);
+            index.put(id,remaining);
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testBook() {
+        var b=new Book();
+        b.add(new Order(1,true,98,1)); b.add(new Order(2,true,99,3));
+        b.add(new Order(3,true,99,2)); b.reduce(2,1);
+        check(b.best(true).orElseThrow().equals(new Order(2,true,99,2)));
+        check(b.cancel(2) &amp;&amp; !b.cancel(2) &amp;&amp; b.best(true).orElseThrow().id==3);
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>Why not a priority queue?</summary>Best lookup is cheap but arbitrary cancellation needs a scan without handles. Level maps locate IDs directly.</details><details><summary>What if price changes?</summary>Under a cancel-replace policy validate first, then reinsert at the new level with fresh time priority.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 7 OF 11</small><h2>17.19  ·  Trade matching engine</h2>
+ <section><b>Functional requirements</b><p>Match one symbol using price then arrival order. Execute at resting price and rest residual limit quantity.</p><b>Non-functional requirements</b><p>No crossed book after submission. No order fills beyond its quantity.</p><b>Interface contract</b><p>submit accepts a fresh ID and returns immutable fills. cancel removes a live remainder. Prices use ticks.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Matcher</text><text x="132.0" y="61" font-size="13">submit, cancel</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Book</text><text x="587.0" y="61" font-size="13">best, reduce, add</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">owns</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Matcher</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Book</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">submit</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">best ask then reduce × 2</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">remaining ask 2</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">fills</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>buy 5 at 102</li><li>take 3 at 100</li><li>take 2 at 101</li><li>leave 2 at 101</li><li>return two fills</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Mediator and composition. Matcher owns crossing policy. Book owns priority. Add immediate-or-cancel by discarding the remainder.</p><b>Concurrency</b><p>Serialize an entire sweep including cancellation. Monitor acquisition defines arrival here. Use a sequenced input log for deterministic replay.</p><b>Error handling</b><p>Reject reused IDs even after cancellation. Retain execution results separately if clients need replay responses.</p><b>Performance and trade-offs</b><p>F fills cost O((F+1) log(P+1)) plus constant overhead. Seen IDs grow with history. One hot symbol limits parallelism.</p></section><details><summary>Java implementation</summary><pre>    record Fill(long maker,long taker,long price,long qty) {}
+    static final class Matcher {
+        private final Book book=new Book();
+        private final Set&lt;Long&gt; seen=new HashSet&lt;&gt;();
+        synchronized boolean cancel(long id) { return book.cancel(id); }
+        synchronized List&lt;Fill&gt; submit(Order o) {
+            require(seen.add(o.id));
+            var fills=new ArrayList&lt;Fill&gt;();
+            long left=o.qty;
+            while(left&gt;0) {
+                var m=book.best(!o.buy).orElse(null);
+                if(m==null || (o.buy ? m.price&gt;o.price : m.price&lt;o.price)) break;
+                long q=Math.min(left,m.qty);
+                fills.add(new Fill(m.id,o.id,m.price,q));
+                book.reduce(m.id,q);
+                left-=q;
+            }
+            if(left&gt;0) book.add(o.withQty(left));
+            return List.copyOf(fills);
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testMatcher() {
+        var m=new Matcher();
+        m.submit(new Order(1,false,100,3)); m.submit(new Order(2,false,101,4));
+        check(m.submit(new Order(3,true,102,5)).equals(
+            List.of(new Fill(1,3,100,3),new Fill(2,3,101,2))));
+        check(m.submit(new Order(4,true,100,1)).isEmpty());
+        check(m.submit(new Order(5,false,99,2)).equals(List.of(new Fill(4,5,100,1))));
+        expect(IllegalArgumentException.class, () -&gt; m.submit(new Order(3,true,100,1)));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>Why fill at 100 instead of 102?</summary>102 is the buyer limit. This example grants price improvement using the resting quote.</details><details><summary>How do you recover after a crash?</summary>Restore a sequence-tagged snapshot, replay later commands in order and deduplicate published fills by command and fill index.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 8 OF 11</small><h2>17.20  ·  Risk calculation system</h2>
+ <section><b>Functional requirements</b><p>Calculate signed linear scenario profit or loss using absolute per-unit price changes in a common currency.</p><b>Non-functional requirements</b><p>Use decimal arithmetic and one consistent scenario snapshot. Missing inputs must be visible.</p><b>Interface contract</b><p>pnl returns the sum of units times change. Negative units represent shorts. Supply immutable positions and a stable Scenario.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Risk</text><text x="132.0" y="61" font-size="13">pnl</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Scenario</text><text x="587.0" y="61" font-size="13">change</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">uses</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Risk</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Scenario</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">pnl</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">change A and B</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">−1.25 and +1</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">−14.50</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>price 10 A</li><li>delta −1.25</li><li>price −2 B</li><li>delta +1</li><li>sum −14.50</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Strategy and dependency inversion. Scenario supplies changes. Add a pricing strategy per instrument for nonlinear revaluation.</p><b>Concurrency</b><p>The accumulator is local. Snapshot input before parallel work and use the same scenario version for every partition.</p><b>Error handling</b><p>Missing change rejects the entire result. Validate currency and price timestamps upstream. Round only at the agreed reporting boundary.</p><b>Performance and trade-offs</b><p>O(N) lookups plus decimal arithmetic. Snapshot can cost O(N) space. Exact arithmetic costs more as precision grows.</p></section><details><summary>Java implementation</summary><pre>    record Position(String symbol,long units) {}
+    interface Scenario { BigDecimal change(String symbol); }
+    static final class Risk {
+        BigDecimal pnl(List&lt;Position&gt; positions, Scenario scenario) {
+            BigDecimal total=BigDecimal.ZERO;
+            for(var p:List.copyOf(positions)) {
+                var delta=scenario.change(p.symbol);
+                if(delta==null) throw new IllegalArgumentException(p.symbol);
+                total=total.add(delta.multiply(BigDecimal.valueOf(p.units)));
+            }
+            return total;
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testRisk() {
+        var r=new Risk();
+        var positions=List.of(new Position(&quot;A&quot;,10),new Position(&quot;B&quot;,-2));
+        Map&lt;String,BigDecimal&gt; changes=Map.of(&quot;A&quot;,new BigDecimal(&quot;-1.25&quot;),&quot;B&quot;,BigDecimal.ONE);
+        check(r.pnl(positions,changes::get).compareTo(new BigDecimal(&quot;-14.50&quot;))==0);
+        expect(IllegalArgumentException.class, () -&gt; r.pnl(positions,k -&gt; null));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>Is this VaR?</summary>No. This is one deterministic shock. A loss quantile requires a distribution of scenarios and a specified horizon.</details><details><summary>How do you aggregate across currencies?</summary>Revalue both baseline and shocked positions with corresponding FX snapshots before subtracting in reporting currency.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 9 OF 11</small><h2>17.21  ·  Batch processing engine</h2>
+ <section><b>Functional requirements</b><p>Transform a stable ordered input in chunks and restart from the committed row count.</p><b>Non-functional requirements</b><p>Expose only complete chunks. Keep each output dedicated to one input version and transformation.</p><b>Interface contract</b><p>run applies a pure one-to-one function. commit must compare expected offset and append atomically. Output simulates storage.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Batch</text><text x="132.0" y="61" font-size="13">run</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Committer</text><text x="587.0" y="61" font-size="13">checkpoint, commit</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">calls</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Batch</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Committer</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">run</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">commit expected 0</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">checkpoint 2</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">error on row 4</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>commit rows 1–2</li><li>fail on row 4</li><li>restart at index 2</li><li>commit rows 3–4</li><li>commit row 5</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Strategy and dependency inversion. Function isolates processing. Committer hides storage. A database adapter can store offset and rows together.</p><b>Concurrency</b><p>Two runners may compute the same chunk. The stale commit fails. Never perform irreversible side effects inside transform.</p><b>Error handling</b><p>A failed transform leaves the chunk unpublished. Fix the cause and rerun. Quarantine poison records only with an explicit offset policy.</p><b>Performance and trade-offs</b><p>O(N) transforms, O(chunk) working data plus resident input and output. Large chunks save commit overhead but increase retry cost.</p></section><details><summary>Java implementation</summary><pre>    interface Committer&lt;T&gt; {
+        int checkpoint();
+        void commit(int expected,List&lt;T&gt; chunk);
+    }
+    static final class Output&lt;T&gt; implements Committer&lt;T&gt; {
+        private final List&lt;T&gt; rows=new ArrayList&lt;&gt;();
+        public synchronized int checkpoint() { return rows.size(); }
+        public synchronized void commit(int expected,List&lt;T&gt; chunk) {
+            if(rows.size()!=expected) throw new ConcurrentModificationException();
+            rows.addAll(List.copyOf(chunk));
+        }
+        synchronized List&lt;T&gt; snapshot() { return List.copyOf(rows); }
+    }
+    static final class Batch&lt;T,R&gt; {
+        private final List&lt;T&gt; source;
+        private final int size;
+        Batch(List&lt;T&gt; source,int size) {
+            require(size&gt;0); this.source=List.copyOf(source); this.size=size;
+        }
+        void run(Function&lt;T,R&gt; transform,Committer&lt;R&gt; out) {
+            int i=out.checkpoint();
+            require(i&gt;=0 &amp;&amp; i&lt;=source.size());
+            while(i&lt;source.size()) {
+                int end=i+Math.min(size,source.size()-i);
+                var results=source.subList(i,end).stream().map(transform).toList();
+                out.commit(i,results);
+                i=end;
+            }
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testBatch() {
+        var b=new Batch&lt;Integer,Integer&gt;(List.of(1,2,3,4,5),2);
+        var out=new Output&lt;Integer&gt;();
+        expect(ArithmeticException.class, () -&gt; b.run(i -&gt; {
+            if(i==4) throw new ArithmeticException(); return i*i;
+        },out));
+        check(out.checkpoint()==2);
+        b.run(i -&gt; i*i,out);
+        check(out.snapshot().equals(List.of(1,4,9,16,25)));
+        expect(ConcurrentModificationException.class, () -&gt; out.commit(0,List.of(6)));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>How would you run 200k records?</summary>Partition by stable key ranges with separate checkpoints. Bound parallelism by downstream capacity and measure commit latency.</details><details><summary>Why avoid offset pagination on mutable data?</summary>Inserts or deletes shift rows between reads. Use a fixed snapshot and keyset cursor with a unique tie breaker.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 10 OF 11</small><h2>17.22  ·  Rule engine</h2>
+ <section><b>Functional requirements</b><p>Evaluate named predicates by ascending priority. Return the first match with its explanation name.</p><b>Non-functional requirements</b><p>Stable ties and deterministic results for pure predicates over immutable facts.</p><b>Interface contract</b><p>evaluate returns an optional winning rule. Handle an empty result explicitly at the caller.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Rules</text><text x="132.0" y="61" font-size="13">evaluate</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Rule</text><text x="587.0" y="61" font-size="13">priority, when, decision</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">orders 0..*</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Rules</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Rule</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">evaluate</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">when().test(100)</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">true</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">winning rule</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>evaluate 100</li><li>check priority 1</li><li>limit matches</li><li>skip priority 2</li><li>return block</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Chain of Responsibility and Specification. Each predicate encapsulates one policy. Add rules without editing the evaluator.</p><b>Concurrency</b><p>The sorted list is immutable. Shared predicates must also be thread safe. Publish replacements as a complete versioned snapshot.</p><b>Error handling</b><p>Reject null facts. Predicate exceptions propagate. Avoid silently treating failed evaluation as permission.</p><b>Performance and trade-offs</b><p>Build O(R log R), evaluate up to R predicate calls, O(R) storage. Short circuit saves work but hides other matches.</p></section><details><summary>Java implementation</summary><pre>    record Rule&lt;T&gt;(int priority,String name,Predicate&lt;T&gt; when,String decision) {
+        Rule { Objects.requireNonNull(name); Objects.requireNonNull(when);
+               Objects.requireNonNull(decision); }
+    }
+    static final class Rules&lt;T&gt; {
+        private final List&lt;Rule&lt;T&gt;&gt; ordered;
+        Rules(List&lt;Rule&lt;T&gt;&gt; rules) {
+            ordered=rules.stream().sorted(Comparator.comparingInt(Rule::priority)).toList();
+        }
+        Optional&lt;Rule&lt;T&gt;&gt; evaluate(T fact) {
+            Objects.requireNonNull(fact);
+            return ordered.stream().filter(r -&gt; r.when.test(fact)).findFirst();
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testRules() {
+        var r=new Rules&lt;Integer&gt;(List.of(new Rule&lt;&gt;(2,&quot;large&quot;,i -&gt; i&gt;=50,&quot;review&quot;),
+            new Rule&lt;&gt;(1,&quot;limit&quot;,i -&gt; i&gt;=100,&quot;block&quot;)));
+        check(r.evaluate(100).orElseThrow().decision.equals(&quot;block&quot;));
+        check(r.evaluate(50).orElseThrow().name.equals(&quot;large&quot;));
+        check(r.evaluate(49).isEmpty());
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>What if priorities tie?</summary>Stable sorting preserves list order. Reject ties at configuration time if business precedence must be explicit.</details><details><summary>How do you audit decisions?</summary>Record the rule-set version, relevant fact version, winning rule and outcome. Retain historical configurations for replay.</details></article><article hidden><small>P2 &nbsp; / &nbsp; 11 OF 11</small><h2>17.23  ·  Event processing framework</h2>
+ <section><b>Functional requirements</b><p>Fan out each event to ordered handlers. Resume at the first unacknowledged handler after failure.</p><b>Non-functional requirements</b><p>Skip acknowledged handlers on replay during the process lifetime. Preserve handler order within one event.</p><b>Interface contract</b><p>publish returns false for completed duplicates. Same ID requires identical content. Caller retries failures.</p></section>
+ <section><b>Class diagram · core relationship</b><svg viewBox="0 0 720 92"><rect x="0" y="12" width="264" height="68" rx="8"/><text x="132.0" y="37" font-weight="bold">Events</text><text x="132.0" y="61" font-size="13">publish</text><rect x="455" y="12" width="264" height="68" rx="8"/><text x="587.0" y="37" font-weight="bold">Event</text><text x="587.0" y="61" font-size="13">id, payload</text><path d="M264 51H455l-9 -6m9 6l-9 6"/><text x="360" y="40">tracks 0..*</text></svg>
+ <b>Sequence diagram · selected calls</b><svg viewBox="0 0 720 290"><rect x="5" y="8" width="170" height="36" rx="6"/><text x="90" y="32">Caller</text><line x1="90" x2="90" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="260" y="8" width="170" height="36" rx="6"/><text x="345" y="32">Events</text><line x1="345" x2="345" y1="44" y2="285" stroke-dasharray="4 5"/><rect x="465" y="8" width="250" height="36" rx="6"/><text x="590" y="32">Event</text><line x1="590" x2="590" y1="44" y2="285" stroke-dasharray="4 5"/><g><text x="217.5" y="80" font-size="13">publish</text><path d="M90 90H345" stroke-dasharray="none"/><path d="M336 85L345 90l-9 5"/></g><g><text x="467.5" y="136" font-size="13">access id field</text><path d="M345 146H590" stroke-dasharray="none"/><path d="M581 141L590 146l-9 5"/></g><g><text x="467.5" y="192" font-size="13">7 and fill</text><path d="M590 202H345" stroke-dasharray="5 4"/><path d="M354 197L345 202l9 5"/></g><g><text x="217.5" y="248" font-size="13">handler 2 error</text><path d="M345 258H90" stroke-dasharray="5 4"/><path d="M99 253L90 258l9 5"/></g></svg><button onclick="step(-1)">← Back</button> <button onclick="step(1)">Next call →</button> <button onclick="play()">Play / pause</button><h3>Worked trace</h3><ol><li>publish 7</li><li>handler 1 succeeds</li><li>handler 2 fails</li><li>retry handler 2</li><li>mark complete</li></ol></section><section><b>Design patterns · SOLID · extensibility &nbsp; / &nbsp; P0 focus</b><p>Observer and checkpointing. Consumer isolates subscribers. Add adapters for new sinks and use stable handler IDs for durable progress.</p><b>Concurrency</b><p>Calls serialize under a monitor. Slow callbacks block all publishers. Recursive publication fails. Avoid waiting on another publisher from a callback.</p><b>Error handling</b><p>Propagate callback failure and leave its cursor unchanged. A side effect followed by failure can repeat. Make handlers idempotent.</p><b>Performance and trade-offs</b><p>O(H) callbacks for a new event, expected O(1) duplicate check for fixed payloads. O(events + handlers) metadata plus payloads.</p></section><details><summary>Java implementation</summary><pre>    record Event(String id,String payload) {
+        Event { require(!id.isBlank()); Objects.requireNonNull(payload); }
+    }
+    static final class Events {
+        private final List&lt;Consumer&lt;Event&gt;&gt; handlers;
+        private final Map&lt;String,Event&gt; seen=new HashMap&lt;&gt;();
+        private final Map&lt;String,Integer&gt; next=new HashMap&lt;&gt;();
+        private boolean busy;
+        Events(List&lt;Consumer&lt;Event&gt;&gt; handlers) { this.handlers=List.copyOf(handlers); }
+        synchronized boolean publish(Event event) {
+            if(busy) throw new IllegalStateException(&quot;Recursive publish&quot;);
+            var prev=seen.putIfAbsent(event.id,event);
+            require(prev==null || prev.equals(event));
+            int start=next.getOrDefault(event.id,0);
+            if(prev!=null &amp;&amp; start==handlers.size()) return false;
+            busy=true;
+            try {
+                for(int i=start;i&lt;handlers.size();i++) {
+                    handlers.get(i).accept(event);
+                    next.put(event.id,i+1);
+                }
+                return true;
+            } finally { busy=false; }
+        }
+    }
+</pre></details><details><summary>Unit test</summary><pre>    static void testEvents() {
+        var calls=new AtomicInteger(); var attempts=new AtomicInteger();
+        var bus=new Events(List.of(e -&gt; calls.incrementAndGet(), e -&gt; {
+            if(attempts.incrementAndGet()==1) throw new IllegalStateException();
+        }));
+        var event=new Event(&quot;7&quot;,&quot;fill&quot;);
+        expect(IllegalStateException.class, () -&gt; bus.publish(event));
+        check(bus.publish(event) &amp;&amp; !bus.publish(event));
+        check(calls.get()==1 &amp;&amp; attempts.get()==2);
+        expect(IllegalArgumentException.class, () -&gt; bus.publish(new Event(&quot;7&quot;,&quot;other&quot;)));
+    }
+</pre></details><h3>Interviewer follow-ups</h3><details><summary>Is delivery exactly once?</summary>A crash between a side effect and acknowledgement permits duplicates. Couple the effect and inbox row transactionally where possible.</details><details><summary>How would you preserve key order under load?</summary>Partition by key with bounded queues and one consumer per partition. Pause a failed key until retry or explicit quarantine.</details></article><section><b>SOLID review across all designs</b><p>SRP — separate state maintenance from workflow. OCP — add a policy through a strategy. LSP — verify every replacement preserves return values, failures and ordering. ISP — expose only the calls each consumer needs. DIP — pass the policy or storage contract into the workflow. Concrete JDK wrappers deliberately keep their wiring local.</p><b>Run all examples with JDK 21</b><pre>java DesignLab.java</pre>Each section shows nested types from the same file. Matcher uses Book and Order. Shared checks throw even without -ea.</section><details><summary>Complete source and test runner</summary><pre>import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.function.*;
+import java.math.BigDecimal;
+import java.time.Duration;
+
+public class DesignLab {
+    static void require(boolean ok) {
+        if (!ok) throw new IllegalArgumentException();
+    }
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+    static void expect(Class&lt;? extends Exception&gt; type, Runnable action) {
+        try { action.run(); }
+        catch (Exception e) {
+            if (type.isInstance(e)) return;
+            throw new AssertionError(e);
+        }
+        throw new AssertionError(&quot;Expected &quot; + type);
+    }
+    // # TimerService
+    static final class TimerService implements AutoCloseable {
+        private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(2);
+        TimerService() {
+            timer.setRemoveOnCancelPolicy(true);
+            timer.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        }
+        ScheduledFuture&lt;?&gt; schedule(Runnable job, Duration delay, Duration repeat) {
+            require(!delay.isNegative() &amp;&amp; !repeat.isNegative());
+            long d = delay.toNanos();
+            return repeat.isZero() ? timer.schedule(job,d,TimeUnit.NANOSECONDS)
+                : timer.scheduleWithFixedDelay(job,d,repeat.toNanos(),TimeUnit.NANOSECONDS);
+        }
+        public void close() { timer.close(); }
+    }
+    static void testTimerService() throws Exception {
+        try (var t = new TimerService()) {
+            var count = new CountDownLatch(2);
+            var f = t.schedule(count::countDown, Duration.ZERO, Duration.ofMillis(2));
+            check(count.await(3,TimeUnit.SECONDS) &amp;&amp; f.cancel(false));
+            var bad = t.schedule(() -&gt; { throw new ArithmeticException(); },Duration.ZERO,Duration.ZERO);
+            try { bad.get(); throw new AssertionError(); }
+            catch (ExecutionException e) { check(e.getCause() instanceof ArithmeticException); }
+        }
+    }
+    // # Pool
+    static final class Pool implements AutoCloseable {
+        private final ThreadPoolExecutor workers;
+        Pool(int n, int capacity) {
+            require(n&gt;0 &amp;&amp; capacity&gt;0);
+            workers = new ThreadPoolExecutor(n,n,0,TimeUnit.SECONDS,
+                new ArrayBlockingQueue&lt;&gt;(capacity), new ThreadPoolExecutor.AbortPolicy());
+        }
+        &lt;T&gt; Future&lt;T&gt; submit(Callable&lt;T&gt; job) { return workers.submit(job); }
+        public void close() { workers.close(); }
+    }
+    static void testPool() throws Exception {
+        var p = new Pool(1,1);
+        var gate = new CountDownLatch(1);
+        try (p) {
+            var a = p.submit(() -&gt; { gate.await(); return 1; });
+            Future&lt;Integer&gt; b;
+            try {
+                b = p.submit(() -&gt; 2);
+                expect(RejectedExecutionException.class, () -&gt; p.submit(() -&gt; 3));
+            } finally { gate.countDown(); }
+            check(a.get()+b.get()==3);
+        }
+        expect(RejectedExecutionException.class, () -&gt; p.submit(() -&gt; 4));
+    }
+    // # Lru
+    static final class Lru&lt;K,V&gt; {
+        private final int limit;
+        private final LinkedHashMap&lt;K,V&gt; items = new LinkedHashMap&lt;&gt;(16,.75f,true);
+        Lru(int limit) { require(limit&gt;0); this.limit=limit; }
+        synchronized Optional&lt;V&gt; get(K key) {
+            return Optional.ofNullable(items.get(Objects.requireNonNull(key)));
+        }
+        synchronized void put(K key,V value) {
+            items.put(Objects.requireNonNull(key),Objects.requireNonNull(value));
+            if (items.size()&gt;limit) items.pollFirstEntry();
+        }
+    }
+    static void testLru() {
+        var c = new Lru&lt;String,Integer&gt;(2);
+        c.put(&quot;A&quot;,1); c.put(&quot;B&quot;,2); check(c.get(&quot;A&quot;).orElseThrow()==1);
+        c.put(&quot;C&quot;,3); check(c.get(&quot;B&quot;).isEmpty());
+        c.put(&quot;A&quot;,4); check(c.get(&quot;A&quot;).orElseThrow()==4);
+        expect(IllegalArgumentException.class, () -&gt; new Lru&lt;&gt;(0));
+    }
+    // # CacheClient
+    interface Node {
+        Optional&lt;String&gt; read(String key);
+        void write(String key,String value);
+    }
+    static final class MemoryNode implements Node {
+        private final Map&lt;String,String&gt; data = new ConcurrentHashMap&lt;&gt;();
+        public Optional&lt;String&gt; read(String k) { return Optional.ofNullable(data.get(k)); }
+        public void write(String k,String v) { data.put(k,v); }
+    }
+    static final class CacheClient implements Node {
+        private final List&lt;Node&gt; nodes;
+        CacheClient(List&lt;Node&gt; nodes) {
+            this.nodes=List.copyOf(nodes); require(!this.nodes.isEmpty());
+        }
+        private Node owner(String k) {
+            return nodes.get(Math.floorMod(k.hashCode(), nodes.size()));
+        }
+        public Optional&lt;String&gt; read(String k) { return owner(k).read(k); }
+        public void write(String k,String v) { owner(k).write(k,v); }
+    }
+    static void testCacheClient() {
+        var x=new MemoryNode(); var y=new MemoryNode();
+        var c=new CacheClient(List.of(x,y));
+        c.write(&quot;A&quot;,&quot;1&quot;); c.write(&quot;B&quot;,&quot;2&quot;);
+        check(y.read(&quot;A&quot;).isPresent() &amp;&amp; x.read(&quot;B&quot;).isPresent());
+        check(c.read(&quot;A&quot;).orElseThrow().equals(&quot;1&quot;) &amp;&amp; c.read(&quot;Z&quot;).isEmpty());
+        expect(IllegalArgumentException.class, () -&gt; new CacheClient(List.of()));
+    }
+    // # Bank
+    record Transfer(String from,String to,long amount) {}
+    static final class Bank {
+        private final Map&lt;String,Long&gt; balances;
+        private final Map&lt;String,Transfer&gt; journal=new HashMap&lt;&gt;();
+        Bank(Map&lt;String,Long&gt; initial) {
+            balances=new HashMap&lt;&gt;(Map.copyOf(initial));
+            balances.values().forEach(v -&gt; require(v&gt;=0));
+        }
+        synchronized long balance(String id) {
+            require(balances.containsKey(id)); return balances.get(id);
+        }
+        synchronized boolean post(String id,Transfer t) {
+            require(id!=null &amp;&amp; !id.isBlank() &amp;&amp; t.amount&gt;0 &amp;&amp; !t.from.equals(t.to));
+            if (journal.containsKey(id)) {
+                require(journal.get(id).equals(t)); return false;
+            }
+            long source=balance(t.from);
+            require(source&gt;=t.amount);
+            long target=Math.addExact(balance(t.to),t.amount);
+            balances.put(t.from,source-t.amount);
+            balances.put(t.to,target);
+            journal.put(id,t);
+            return true;
+        }
+    }
+    static void testBank() throws Exception {
+        var b=new Bank(Map.of(&quot;A&quot;,100L,&quot;B&quot;,0L));
+        var t=new Transfer(&quot;A&quot;,&quot;B&quot;,70);
+        try(var e=Executors.newFixedThreadPool(2)) {
+            var a=e.submit(() -&gt; b.post(&quot;X&quot;,t));
+            var d=e.submit(() -&gt; b.post(&quot;X&quot;,t));
+            check(a.get() ^ d.get());
+        }
+        expect(IllegalArgumentException.class, () -&gt; b.post(&quot;Y&quot;,t));
+        expect(IllegalArgumentException.class, () -&gt; b.post(&quot;X&quot;,new Transfer(&quot;A&quot;,&quot;B&quot;,1)));
+        check(b.balance(&quot;A&quot;)==30 &amp;&amp; b.balance(&quot;B&quot;)==70);
+    }
+    // # Book
+    record Order(long id,boolean buy,long price,long qty) {
+        Order { require(id&gt;0 &amp;&amp; price&gt;0 &amp;&amp; qty&gt;0); }
+        Order withQty(long q) { return new Order(id,buy,price,q); }
+    }
+    static final class Book {
+        private final TreeMap&lt;Long,LinkedHashMap&lt;Long,Order&gt;&gt; bids =
+            new TreeMap&lt;&gt;(Comparator.reverseOrder()), asks = new TreeMap&lt;&gt;();
+        private final Map&lt;Long,Order&gt; index=new HashMap&lt;&gt;();
+        private TreeMap&lt;Long,LinkedHashMap&lt;Long,Order&gt;&gt; side(boolean buy) {
+            return buy ? bids : asks;
+        }
+        synchronized Optional&lt;Order&gt; best(boolean buy) {
+            var levels=side(buy);
+            return levels.isEmpty()? Optional.empty():
+                Optional.of(levels.firstEntry().getValue().firstEntry().getValue());
+        }
+        synchronized void add(Order o) {
+            require(!index.containsKey(o.id));
+            side(o.buy).computeIfAbsent(o.price,k -&gt; new LinkedHashMap&lt;&gt;()).put(o.id,o);
+            index.put(o.id,o);
+        }
+        synchronized boolean cancel(long id) {
+            var o=index.remove(id);
+            if(o==null) return false;
+            var levels=side(o.buy);
+            var queue=levels.get(o.price);
+            queue.remove(id);
+            if(queue.isEmpty()) levels.remove(o.price);
+            return true;
+        }
+        synchronized void reduce(long id,long qty) {
+            var o=index.get(id);
+            require(o!=null &amp;&amp; qty&gt;0 &amp;&amp; qty&lt;=o.qty);
+            if(qty==o.qty) { cancel(id); return; }
+            var remaining=o.withQty(o.qty-qty);
+            side(o.buy).get(o.price).put(id,remaining);
+            index.put(id,remaining);
+        }
+    }
+    static void testBook() {
+        var b=new Book();
+        b.add(new Order(1,true,98,1)); b.add(new Order(2,true,99,3));
+        b.add(new Order(3,true,99,2)); b.reduce(2,1);
+        check(b.best(true).orElseThrow().equals(new Order(2,true,99,2)));
+        check(b.cancel(2) &amp;&amp; !b.cancel(2) &amp;&amp; b.best(true).orElseThrow().id==3);
+    }
+    // # Matcher
+    record Fill(long maker,long taker,long price,long qty) {}
+    static final class Matcher {
+        private final Book book=new Book();
+        private final Set&lt;Long&gt; seen=new HashSet&lt;&gt;();
+        synchronized boolean cancel(long id) { return book.cancel(id); }
+        synchronized List&lt;Fill&gt; submit(Order o) {
+            require(seen.add(o.id));
+            var fills=new ArrayList&lt;Fill&gt;();
+            long left=o.qty;
+            while(left&gt;0) {
+                var m=book.best(!o.buy).orElse(null);
+                if(m==null || (o.buy ? m.price&gt;o.price : m.price&lt;o.price)) break;
+                long q=Math.min(left,m.qty);
+                fills.add(new Fill(m.id,o.id,m.price,q));
+                book.reduce(m.id,q);
+                left-=q;
+            }
+            if(left&gt;0) book.add(o.withQty(left));
+            return List.copyOf(fills);
+        }
+    }
+    static void testMatcher() {
+        var m=new Matcher();
+        m.submit(new Order(1,false,100,3)); m.submit(new Order(2,false,101,4));
+        check(m.submit(new Order(3,true,102,5)).equals(
+            List.of(new Fill(1,3,100,3),new Fill(2,3,101,2))));
+        check(m.submit(new Order(4,true,100,1)).isEmpty());
+        check(m.submit(new Order(5,false,99,2)).equals(List.of(new Fill(4,5,100,1))));
+        expect(IllegalArgumentException.class, () -&gt; m.submit(new Order(3,true,100,1)));
+    }
+    // # Risk
+    record Position(String symbol,long units) {}
+    interface Scenario { BigDecimal change(String symbol); }
+    static final class Risk {
+        BigDecimal pnl(List&lt;Position&gt; positions, Scenario scenario) {
+            BigDecimal total=BigDecimal.ZERO;
+            for(var p:List.copyOf(positions)) {
+                var delta=scenario.change(p.symbol);
+                if(delta==null) throw new IllegalArgumentException(p.symbol);
+                total=total.add(delta.multiply(BigDecimal.valueOf(p.units)));
+            }
+            return total;
+        }
+    }
+    static void testRisk() {
+        var r=new Risk();
+        var positions=List.of(new Position(&quot;A&quot;,10),new Position(&quot;B&quot;,-2));
+        Map&lt;String,BigDecimal&gt; changes=Map.of(&quot;A&quot;,new BigDecimal(&quot;-1.25&quot;),&quot;B&quot;,BigDecimal.ONE);
+        check(r.pnl(positions,changes::get).compareTo(new BigDecimal(&quot;-14.50&quot;))==0);
+        expect(IllegalArgumentException.class, () -&gt; r.pnl(positions,k -&gt; null));
+    }
+    // # Batch
+    interface Committer&lt;T&gt; {
+        int checkpoint();
+        void commit(int expected,List&lt;T&gt; chunk);
+    }
+    static final class Output&lt;T&gt; implements Committer&lt;T&gt; {
+        private final List&lt;T&gt; rows=new ArrayList&lt;&gt;();
+        public synchronized int checkpoint() { return rows.size(); }
+        public synchronized void commit(int expected,List&lt;T&gt; chunk) {
+            if(rows.size()!=expected) throw new ConcurrentModificationException();
+            rows.addAll(List.copyOf(chunk));
+        }
+        synchronized List&lt;T&gt; snapshot() { return List.copyOf(rows); }
+    }
+    static final class Batch&lt;T,R&gt; {
+        private final List&lt;T&gt; source;
+        private final int size;
+        Batch(List&lt;T&gt; source,int size) {
+            require(size&gt;0); this.source=List.copyOf(source); this.size=size;
+        }
+        void run(Function&lt;T,R&gt; transform,Committer&lt;R&gt; out) {
+            int i=out.checkpoint();
+            require(i&gt;=0 &amp;&amp; i&lt;=source.size());
+            while(i&lt;source.size()) {
+                int end=i+Math.min(size,source.size()-i);
+                var results=source.subList(i,end).stream().map(transform).toList();
+                out.commit(i,results);
+                i=end;
+            }
+        }
+    }
+    static void testBatch() {
+        var b=new Batch&lt;Integer,Integer&gt;(List.of(1,2,3,4,5),2);
+        var out=new Output&lt;Integer&gt;();
+        expect(ArithmeticException.class, () -&gt; b.run(i -&gt; {
+            if(i==4) throw new ArithmeticException(); return i*i;
+        },out));
+        check(out.checkpoint()==2);
+        b.run(i -&gt; i*i,out);
+        check(out.snapshot().equals(List.of(1,4,9,16,25)));
+        expect(ConcurrentModificationException.class, () -&gt; out.commit(0,List.of(6)));
+    }
+    // # Rules
+    record Rule&lt;T&gt;(int priority,String name,Predicate&lt;T&gt; when,String decision) {
+        Rule { Objects.requireNonNull(name); Objects.requireNonNull(when);
+               Objects.requireNonNull(decision); }
+    }
+    static final class Rules&lt;T&gt; {
+        private final List&lt;Rule&lt;T&gt;&gt; ordered;
+        Rules(List&lt;Rule&lt;T&gt;&gt; rules) {
+            ordered=rules.stream().sorted(Comparator.comparingInt(Rule::priority)).toList();
+        }
+        Optional&lt;Rule&lt;T&gt;&gt; evaluate(T fact) {
+            Objects.requireNonNull(fact);
+            return ordered.stream().filter(r -&gt; r.when.test(fact)).findFirst();
+        }
+    }
+    static void testRules() {
+        var r=new Rules&lt;Integer&gt;(List.of(new Rule&lt;&gt;(2,&quot;large&quot;,i -&gt; i&gt;=50,&quot;review&quot;),
+            new Rule&lt;&gt;(1,&quot;limit&quot;,i -&gt; i&gt;=100,&quot;block&quot;)));
+        check(r.evaluate(100).orElseThrow().decision.equals(&quot;block&quot;));
+        check(r.evaluate(50).orElseThrow().name.equals(&quot;large&quot;));
+        check(r.evaluate(49).isEmpty());
+    }
+    // # Events
+    record Event(String id,String payload) {
+        Event { require(!id.isBlank()); Objects.requireNonNull(payload); }
+    }
+    static final class Events {
+        private final List&lt;Consumer&lt;Event&gt;&gt; handlers;
+        private final Map&lt;String,Event&gt; seen=new HashMap&lt;&gt;();
+        private final Map&lt;String,Integer&gt; next=new HashMap&lt;&gt;();
+        private boolean busy;
+        Events(List&lt;Consumer&lt;Event&gt;&gt; handlers) { this.handlers=List.copyOf(handlers); }
+        synchronized boolean publish(Event event) {
+            if(busy) throw new IllegalStateException(&quot;Recursive publish&quot;);
+            var prev=seen.putIfAbsent(event.id,event);
+            require(prev==null || prev.equals(event));
+            int start=next.getOrDefault(event.id,0);
+            if(prev!=null &amp;&amp; start==handlers.size()) return false;
+            busy=true;
+            try {
+                for(int i=start;i&lt;handlers.size();i++) {
+                    handlers.get(i).accept(event);
+                    next.put(event.id,i+1);
+                }
+                return true;
+            } finally { busy=false; }
+        }
+    }
+    static void testEvents() {
+        var calls=new AtomicInteger(); var attempts=new AtomicInteger();
+        var bus=new Events(List.of(e -&gt; calls.incrementAndGet(), e -&gt; {
+            if(attempts.incrementAndGet()==1) throw new IllegalStateException();
+        }));
+        var event=new Event(&quot;7&quot;,&quot;fill&quot;);
+        expect(IllegalStateException.class, () -&gt; bus.publish(event));
+        check(bus.publish(event) &amp;&amp; !bus.publish(event));
+        check(calls.get()==1 &amp;&amp; attempts.get()==2);
+        expect(IllegalArgumentException.class, () -&gt; bus.publish(new Event(&quot;7&quot;,&quot;other&quot;)));
+    }
+    public static void main(String[] args) throws Exception {
+        testTimerService(); System.out.println(&quot;PASS  testTimerService&quot;);
+        testPool(); System.out.println(&quot;PASS  testPool&quot;);
+        testLru(); System.out.println(&quot;PASS  testLru&quot;);
+        testCacheClient(); System.out.println(&quot;PASS  testCacheClient&quot;);
+        testBank(); System.out.println(&quot;PASS  testBank&quot;);
+        testBook(); System.out.println(&quot;PASS  testBook&quot;);
+        testMatcher(); System.out.println(&quot;PASS  testMatcher&quot;);
+        testRisk(); System.out.println(&quot;PASS  testRisk&quot;);
+        testBatch(); System.out.println(&quot;PASS  testBatch&quot;);
+        testRules(); System.out.println(&quot;PASS  testRules&quot;);
+        testEvents(); System.out.println(&quot;PASS  testEvents&quot;);
+    }
+}
+</pre></details>
+<script>
+let pages=[...document.querySelectorAll('article')],idx=0,pos=0,timer;
+function stop(){clearInterval(timer);timer=null}
+function draw(){pages[idx].querySelectorAll('g').forEach((e,i)=>e.classList.toggle('active',i===pos))}
+function show(n){stop();idx=n;pos=0;pages.forEach((p,i)=>p.hidden=i!==n);draw();window.scrollTo(0,0)}
+function step(d){stop();pos=(pos+d+4)%4;draw()}
+function play(){if(timer)return stop();pos=0;draw();timer=setInterval(()=>{pos++;draw();if(pos===3)stop()},1250)}
+show(document.querySelector('select').selectedIndex)
+</script>

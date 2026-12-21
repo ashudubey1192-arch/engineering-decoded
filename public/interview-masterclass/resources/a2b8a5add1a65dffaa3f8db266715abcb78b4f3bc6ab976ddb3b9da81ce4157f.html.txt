@@ -1,0 +1,1119 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Java • Low-Level Design</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f5f5ef;color:#162e38;font:17px/1.55 system-ui;max-width:1000px;padding:4vw}h1,h2{font: bold clamp(32px,5vw,54px)/1.1 Georgia;margin:16px 0}h3{font-size:20px;margin-bottom:6px}p{margin:5px 0 16px}small,a,summary{color:#056659;font-weight:650}small{letter-spacing:2px}nav,.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}a,button,details{border:1px solid #ccd5ce;border-radius:8px;padding:12px;background:white;text-decoration:none}button,summary{cursor:pointer}button{background:#075e57;color:white;margin:4px;font-size:15px}article{border-top:3px solid #183642;margin:52px 0;padding-top:28px}svg{width:100%;min-width:580px;background:white;border-radius:12px;display:block}section,pre{overflow:auto}pre{background:#152d39;color:#ebfff9;font:14px/1.6 monospace;padding:18px;border-radius:10px}details{margin:10px 0}details p{margin-top:12px}aside{background:#dfede7;padding:18px;border-radius:10px;margin:16px 0}.step{transition:opacity .22s}button:hover,a:hover{background:#226b69;color:white}@media print{article{break-before:page}button,nav{display:none}svg{min-width:0}pre{white-space:pre-wrap}}
+</style><header id="top"><small>JAVA MASTERCLASS / MODULE 17 · PART 1</small><h1>Low-Level Design</h1><p>Start each interview by naming the state that must stay valid. Draw its owner, trace one competing request, then explain how you would test the failure path.</p></header><nav>
+<a href="#Parking">01　Parking lot</a>
+<a href="#Elevator">02　Elevator</a>
+<a href="#Vending">03　Vending machine</a>
+<a href="#ATM">04　ATM</a>
+<a href="#Library">05　Library management</a>
+<a href="#Hotel">06　Hotel booking</a>
+<a href="#Cinema">07　Movie ticket booking</a>
+<a href="#Cart">08　Shopping cart</a>
+<a href="#Gateway">09　Payment gateway</a>
+<a href="#Notifications">10　Notification framework</a>
+<a href="#Logger">11　Logging framework</a>
+<a href="#Limiter">12　Rate limiter</a>
+</nav><aside><b>Run all twelve examples</b> · Save Designs.java and run <code>java Designs.java</code> with JDK 21. The main method runs dependency-free unit and concurrency checks. The examples use nested classes in one compilation unit. Each public operation below is a contract. Adapters are Java interfaces.</aside>
+<p>Assume one process, trusted callers, non-null inputs and exact integer money in one minor unit. Invalid business requests throw IllegalArgumentException unless a result is specified. Times are supplied by the caller or a monotonic clock. State lives in memory. Real devices, delivery providers and banks are simulated. In production, keep fields private, validate at the boundary and persist durable decisions.</p>
+<p><b>Read the diagrams</b> · Solid links show owned data or stored types. Dashed links show dependencies and returned values. Sequence arrows show a representative execution, including internal operations. The class diagrams omit helpers. Use Step to reveal messages one at a time.</p>
+<svg style="position:absolute;width:0;height:0;min-width:0"><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="#397676"/></marker></defs></svg>
+<article id="Parking"><small>17.01 / P2</small><h2>Parking lot</h2><h3>Requirements and invariant</h3><p>Assign the lowest free bay and charge for each started hour, minimum one. Keep each plate in at most one active ticket.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Parking</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">Ticket enter(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">long exit(…)</text>
+<path d="M404 120 L530 64.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="42.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="69.0" font-size="15" text-anchor="middle" fill="#143642">record · Ticket</text>
+<path d="M404 120 L530 120.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="98.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="125.0" font-size="15" text-anchor="middle" fill="#143642">collection · TreeSet</text>
+<path d="M404 120 L530 176.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="154.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="181.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>Ticket enter(String plate, long minute) 
+long exit(String plate, long minute) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 449">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Gate</text><path d="M90.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Parking</text><path d="M296.66666666666663 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">free</text><path d="M503.3333333333333 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">active</text><path d="M710.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">enter A at 0</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">pollFirst → bay 0</text></g>
+<g class="step"><path d="M296.66666666666663 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="185" font-size="15" text-anchor="middle" fill="#143642">store ticket</text></g>
+<g class="step"><path d="M90.0 246 L296.66666666666663 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="237" font-size="15" text-anchor="middle" fill="#143642">exit A at 61</text></g>
+<g class="step"><path d="M296.66666666666663 298 L710.0 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="289" font-size="15" text-anchor="middle" fill="#143642">remove A</text></g>
+<g class="step"><path d="M296.66666666666663 350 L503.3333333333333 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="341" font-size="15" text-anchor="middle" fill="#143642">release 0</text></g>
+<g class="step"><path d="M296.66666666666663 402 L90.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="393" font-size="15" text-anchor="middle" fill="#143642">charge 100</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Ordered free list and value object. Ticket separates entry facts from allocation. Extract a Tariff strategy for weekend pricing.</p><aside><b>Concurrency and failure handling</b><br>One monitor covers both indexes. A full lot or duplicate plate fails before allocation. Fee overflow leaves the ticket active.</aside><h3>Performance and trade-offs</h3><p>O(log B) allocation and release, O(B) state. A FIFO deque saves tree operations if proximity is irrelevant.</p>
+<details><summary>Java implementation</summary><pre>record Ticket(String plate, int bay, long minute) {}
+    static class Parking {
+        final TreeSet&lt;Integer&gt; free = new TreeSet&lt;&gt;();
+        final Map&lt;String,Ticket&gt; active = new HashMap&lt;&gt;();
+        final long hourly;
+        Parking(int bays, long rate) {
+            positive(bays); positive(rate); hourly = rate;
+            for (int i=0; i&lt;bays; i++) free.add(i);
+        }
+        public synchronized Ticket enter(String plate, long minute) {
+            require(minute&gt;=0 &amp;&amp; !active.containsKey(id(plate)), &quot;invalid entry&quot;);
+            require(!free.isEmpty(), &quot;full&quot;);
+            var t = new Ticket(plate, free.pollFirst(), minute);
+            active.put(plate,t);
+            return t;
+        }
+        public synchronized long exit(String plate, long minute) {
+            var t = active.get(plate);
+            require(t!=null &amp;&amp; minute&gt;=t.minute(), &quot;invalid exit&quot;);
+            long fee = Math.multiplyExact(hourly, 1 + Math.max(0,minute-t.minute()-1)/60);
+            active.remove(plate);
+            free.add(t.bay());
+            return fee;
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testParking() throws Exception {
+        var p=new Parking(1,50);
+        check(p.enter(&quot;A&quot;,0).bay()==0);
+        rejects(()-&gt;p.enter(&quot;B&quot;,10));
+        check(p.exit(&quot;A&quot;,61)==100);
+        check(race(()-&gt;p.enter(UUID.randomUUID().toString(),70)!=null)==1);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>How would two gates share state?</summary><p> Enforce unique active plate and bay constraints in one transaction.</p></details>
+<details><summary>Can a delayed exit close a newer visit?</summary><p> Yes. Issue an immutable visit ID and require it at exit.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Elevator"><small>17.02 / P2</small><h2>Elevator</h2><h3>Requirements and invariant</h3><p>Accept floors 0 through top, merge pending duplicates and serve in arrival order. Move at most one floor per tick and never move during the closing tick.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Elevator</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">void request(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">Car tick(…)</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">record · Car</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">collection · LinkedHashSet</text>
+</svg></section><h3>Interface contracts</h3><pre>void request(int target) 
+Car tick() </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 553">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Panel</text><path d="M90.0 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="322.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="400.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Elevator</text><path d="M400.0 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">stops</text><path d="M710.0 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L400.0 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="81" font-size="15" text-anchor="middle" fill="#143642">request 2 twice</text></g>
+<g class="step"><path d="M400.0 142 L710.0 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="133" font-size="15" text-anchor="middle" fill="#143642">add 2 once</text></g>
+<g class="step"><path d="M90.0 194 L400.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="185" font-size="15" text-anchor="middle" fill="#143642">tick</text></g>
+<g class="step"><path d="M400.0 246 L90.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="245.0" y="237" font-size="15" text-anchor="middle" fill="#143642">floor 1 closed</text></g>
+<g class="step"><path d="M90.0 298 L400.0 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="289" font-size="15" text-anchor="middle" fill="#143642">tick</text></g>
+<g class="step"><path d="M400.0 350 L710.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="341" font-size="15" text-anchor="middle" fill="#143642">remove 2</text></g>
+<g class="step"><path d="M400.0 402 L90.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="245.0" y="393" font-size="15" text-anchor="middle" fill="#143642">floor 2 open</text></g>
+<g class="step"><path d="M90.0 454 L400.0 454" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="445" font-size="15" text-anchor="middle" fill="#143642">tick</text></g>
+<g class="step"><path d="M400.0 506 L90.0 506" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="245.0" y="497" font-size="15" text-anchor="middle" fill="#143642">floor 2 closed</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Finite state machine with an immutable Car snapshot. Separate stop selection into a Dispatch strategy to add direction-aware service.</p><aside><b>Concurrency and failure handling</b><br>Requests and ticks serialize. Invalid floors never enter the queue. A single driver must control tick frequency.</aside><h3>Performance and trade-offs</h3><p>Expected O(1) per tick, O(F) pending floors. FIFO prevents overtaking but may pass waiting passengers.</p>
+<details><summary>Java implementation</summary><pre>record Car(int floor, boolean open) {}
+    static class Elevator {
+        final int top;
+        int floor;
+        boolean open;
+        final LinkedHashSet&lt;Integer&gt; stops = new LinkedHashSet&lt;&gt;();
+        Elevator(int top) { positive(top); this.top=top; }
+        public synchronized void request(int target) {
+            require(target&gt;=0 &amp;&amp; target&lt;=top,&quot;unknown floor&quot;);
+            stops.add(target);
+        }
+        public synchronized Car tick() {
+            if (open) open=false;
+            else if (!stops.isEmpty()) {
+                int target=stops.iterator().next();
+                floor+=Integer.compare(target,floor);
+                if (floor==target) {
+                    stops.remove(target);
+                    open=true;
+                }
+            }
+            return new Car(floor,open);
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testElevator() {
+        var e=new Elevator(5);
+        e.request(2); e.request(2); e.request(0);
+        check(e.tick().equals(new Car(1,false)));
+        check(e.tick().equals(new Car(2,true)));
+        check(e.tick().equals(new Car(2,false)));
+        check(e.tick().floor()==1);
+        rejects(()-&gt;e.request(6));
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>Why use LOOK scheduling?</summary><p> Serve stops ahead until none remain, then reverse. Add a maximum wait for requests behind the car.</p></details>
+<details><summary>How to support several cars?</summary><p> Assign hall calls centrally and keep cabin requests with the selected car.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Vending"><small>17.03 / P2</small><h2>Vending machine</h2><h3>Requirements and invariant</h3><p>Accept credit, vend one stocked product and refund excess or cancel. Preserve credit after a rejected selection. Assume exact change and one customer session.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Vending</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">void insert(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">long cancel(…)</text>
+<text x="214" y="175" font-size="15" text-anchor="middle" fill="#143642">long buy(…)</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">record · Slot</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>void insert(long amount) 
+long cancel() 
+long buy(String sku) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 501">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Buyer</text><path d="M90.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="322.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="400.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Vending</text><path d="M400.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">slots</text><path d="M710.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L400.0 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="81" font-size="15" text-anchor="middle" fill="#143642">insert 10</text></g>
+<g class="step"><path d="M90.0 142 L400.0 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="133" font-size="15" text-anchor="middle" fill="#143642">buy tea</text></g>
+<g class="step"><path d="M400.0 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="185" font-size="15" text-anchor="middle" fill="#143642">read price 20</text></g>
+<g class="step"><path d="M400.0 246 L90.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="245.0" y="237" font-size="15" text-anchor="middle" fill="#143642">reject and keep 10</text></g>
+<g class="step"><path d="M90.0 298 L400.0 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="289" font-size="15" text-anchor="middle" fill="#143642">insert 15</text></g>
+<g class="step"><path d="M90.0 350 L400.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="341" font-size="15" text-anchor="middle" fill="#143642">buy tea</text></g>
+<g class="step"><path d="M400.0 402 L710.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="393" font-size="15" text-anchor="middle" fill="#143642">replace stock 1 with 0</text></g>
+<g class="step"><path d="M400.0 454 L90.0 454" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="245.0" y="445" font-size="15" text-anchor="middle" fill="#143642">return 5</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>A transaction facade hides stock and credit. Slot owns price validation. Introduce a ChangeMaker strategy for finite coins.</p><aside><b>Concurrency and failure handling</b><br>The monitor protects each operation. Two shoppers could pool credit across calls, so bind the machine to one session. Overflow fails before assignment.</aside><h3>Performance and trade-offs</h3><p>Expected O(1) per selection, O(S) products. Numeric credit cannot model coin shortages.</p>
+<details><summary>Java implementation</summary><pre>record Slot(long price, int stock) {
+        Slot { positive(price); require(stock&gt;=0,&quot;negative stock&quot;); }
+    }
+    static class Vending {
+        final Map&lt;String,Slot&gt; slots;
+        long credit;
+        Vending(Map&lt;String,Slot&gt; catalog) { slots=new HashMap&lt;&gt;(Map.copyOf(catalog)); }
+        public synchronized void insert(long amount) {
+            positive(amount);
+            credit=Math.addExact(credit,amount);
+        }
+        public synchronized long cancel() {
+            long refund=credit;
+            credit=0;
+            return refund;
+        }
+        public synchronized long buy(String sku) {
+            var s=slots.get(id(sku));
+            require(s!=null &amp;&amp; s.stock()&gt;0,&quot;unavailable&quot;);
+            require(credit&gt;=s.price(),&quot;insufficient credit&quot;);
+            slots.put(sku,new Slot(s.price(),s.stock()-1));
+            credit-=s.price();
+            return cancel();
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testVending() {
+        var v=new Vending(Map.of(&quot;tea&quot;,new Slot(20,1)));
+        v.insert(10);
+        rejects(()-&gt;v.buy(&quot;tea&quot;));
+        v.insert(15);
+        check(v.buy(&quot;tea&quot;)==5);
+        v.insert(20);
+        rejects(()-&gt;v.buy(&quot;tea&quot;));
+        check(v.cancel()==20);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>What if dispensing jams?</summary><p> Reserve stock, await a sensor result and refund or flag an uncertain dispense for review.</p></details>
+<details><summary>Why replace Slot?</summary><p> Immutable records prevent another reader from seeing a partly changed product.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="ATM"><small>17.04 / P2</small><h2>ATM</h2><h3>Requirements and invariant</h3><p>Authenticate every operation, display balance and withdraw multiples of 100. Preserve nonnegative account and machine balances in a simulated cash dispenser.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">ATM</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">long balance(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">long withdraw(…)</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">interface · Auth</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>long balance(String account, String token) 
+long withdraw(String account, String token, long amount) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 449">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Client</text><path d="M90.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">ATM</text><path d="M296.66666666666663 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">Auth</text><path d="M503.3333333333333 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">ledger</text><path d="M710.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">withdraw 100</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">accepts token</text></g>
+<g class="step"><path d="M503.3333333333333 194 L296.66666666666663 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="400.0" y="185" font-size="15" text-anchor="middle" fill="#143642">true</text></g>
+<g class="step"><path d="M296.66666666666663 246 L710.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="237" font-size="15" text-anchor="middle" fill="#143642">read 300</text></g>
+<g class="step"><path d="M296.66666666666663 298 h100 v12 h-100" fill="none" stroke="#397676" marker-end="url(#arrow)"/><text x="396.66666666666663" y="289" font-size="15" text-anchor="middle" fill="#143642">cash 200 to 100</text></g>
+<g class="step"><path d="M296.66666666666663 350 L710.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="341" font-size="15" text-anchor="middle" fill="#143642">store 200</text></g>
+<g class="step"><path d="M296.66666666666663 402 L90.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="393" font-size="15" text-anchor="middle" fill="#143642">balance 200</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Strategy and dependency inversion. Auth owns token validation. Replace the local ledger with a bank reservation interface when terminals share balances.</p><aside><b>Concurrency and failure handling</b><br>One monitor covers local cash and debit. Failed authentication, invalid denominations or insufficient funds leave both untouched. Auth must be fast and local.</aside><h3>Performance and trade-offs</h3><p>Expected O(1) plus authentication, O(A) accounts. One denomination keeps selection simple.</p>
+<details><summary>Java implementation</summary><pre>interface Auth { boolean accepts(String account, String token); }
+    static class ATM {
+        final Auth auth;
+        final Map&lt;String,Long&gt; ledger;
+        long cash;
+        ATM(Auth auth, Map&lt;String,Long&gt; opening, long cash) {
+            this.auth=Objects.requireNonNull(auth);
+            ledger=new HashMap&lt;&gt;(Map.copyOf(opening));
+            require(cash&gt;=0 &amp;&amp; cash%100==0 &amp;&amp; ledger.values().stream().allMatch(n-&gt;n&gt;=0),&quot;opening values&quot;);
+            this.cash=cash;
+        }
+        public synchronized long balance(String account, String token) {
+            require(auth.accepts(id(account),id(token)) &amp;&amp; ledger.containsKey(account),&quot;access denied&quot;);
+            return ledger.get(account);
+        }
+        public synchronized long withdraw(String account, String token, long amount) {
+            long b=balance(account,token);
+            positive(amount);
+            require(amount%100==0 &amp;&amp; amount&lt;=cash &amp;&amp; amount&lt;=b,&quot;cannot dispense&quot;);
+            cash-=amount;
+            ledger.put(account,b-amount);
+            return b-amount;
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testATM() throws Exception {
+        var a=new ATM((u,t)-&gt;t.equals(&quot;ok&quot;),Map.of(&quot;a&quot;,300L),200);
+        rejects(()-&gt;a.withdraw(&quot;a&quot;,&quot;bad&quot;,100));
+        rejects(()-&gt;a.withdraw(&quot;a&quot;,&quot;ok&quot;,50));
+        check(race(()-&gt;a.withdraw(&quot;a&quot;,&quot;ok&quot;,100)&gt;=0)==2);
+        check(a.balance(&quot;a&quot;,&quot;ok&quot;)==100);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>What if the bank approves but hardware times out?</summary><p> Persist a withdrawal ID, reconcile dispenser evidence and reverse only a confirmed failure.</p></details>
+<details><summary>Can two terminals share this lock?</summary><p> No. Reserve funds atomically at the bank and cash locally.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Library"><small>17.05 / P2</small><h2>Library management</h2><h3>Requirements and invariant</h3><p>Lend a physical copy for 14 days, accept returns from its borrower and report overdue days. A copy has at most one open loan.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Library</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">Loan borrow(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">long giveBack(…)</text>
+<path d="M404 120 L530 64.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="42.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="69.0" font-size="15" text-anchor="middle" fill="#143642">record · Loan</text>
+<path d="M404 120 L530 120.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="98.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="125.0" font-size="15" text-anchor="middle" fill="#143642">collection · Set</text>
+<path d="M404 120 L530 176.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="154.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="181.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>Loan borrow(String copy, String reader, LocalDate today) 
+long giveBack(String copy, String reader, LocalDate today) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 449">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Desk</text><path d="M90.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Library</text><path d="M296.66666666666663 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">copies</text><path d="M503.3333333333333 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">loans</text><path d="M710.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">borrow Jan 1</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">verify copy</text></g>
+<g class="step"><path d="M296.66666666666663 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="185" font-size="15" text-anchor="middle" fill="#143642">store loan</text></g>
+<g class="step"><path d="M296.66666666666663 246 L90.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="237" font-size="15" text-anchor="middle" fill="#143642">due Jan 15</text></g>
+<g class="step"><path d="M90.0 298 L296.66666666666663 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="289" font-size="15" text-anchor="middle" fill="#143642">return Jan 17</text></g>
+<g class="step"><path d="M296.66666666666663 350 L710.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="341" font-size="15" text-anchor="middle" fill="#143642">verify and remove</text></g>
+<g class="step"><path d="M296.66666666666663 402 L90.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="393" font-size="15" text-anchor="middle" fill="#143642">two overdue days</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Loan is a value object. The circulation service owns transitions. Move due-date calculation and return validation together into a loan policy for holidays.</p><aside><b>Concurrency and failure handling</b><br>Serialize lookup and insertion. Unknown copies, second loans, wrong borrowers and returns before issue fail without closing a loan.</aside><h3>Performance and trade-offs</h3><p>Expected O(1) by copy, O(C) storage. Searching by title needs another index.</p>
+<details><summary>Java implementation</summary><pre>record Loan(String reader, LocalDate due) {}
+    static class Library {
+        final Set&lt;String&gt; copies;
+        final Map&lt;String,Loan&gt; loans=new HashMap&lt;&gt;();
+        Library(Set&lt;String&gt; copies) { this.copies=Set.copyOf(copies); }
+        public synchronized Loan borrow(String copy, String reader, LocalDate today) {
+            require(copies.contains(id(copy)) &amp;&amp; !loans.containsKey(copy),&quot;unavailable&quot;);
+            var loan=new Loan(id(reader),today.plusDays(14));
+            loans.put(copy,loan);
+            return loan;
+        }
+        public synchronized long giveBack(String copy, String reader, LocalDate today) {
+            var loan=loans.get(copy);
+            require(loan!=null &amp;&amp; loan.reader().equals(reader) &amp;&amp;
+                !today.isBefore(loan.due().minusDays(14)),&quot;invalid return&quot;);
+            loans.remove(copy);
+            return Math.max(0,today.toEpochDay()-loan.due().toEpochDay());
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testLibrary() {
+        var l=new Library(Set.of(&quot;copy&quot;));
+        var d=LocalDate.of(2026,1,1);
+        check(l.borrow(&quot;copy&quot;,&quot;a&quot;,d).due().equals(d.plusDays(14)));
+        rejects(()-&gt;l.borrow(&quot;copy&quot;,&quot;b&quot;,d));
+        rejects(()-&gt;l.giveBack(&quot;copy&quot;,&quot;b&quot;,d));
+        check(l.giveBack(&quot;copy&quot;,&quot;a&quot;,d.plusDays(16))==2);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>Why key by copy instead of ISBN?</summary><p> Two physical copies of one edition may circulate independently.</p></details>
+<details><summary>How would holds work?</summary><p> Keep a queue per title and reserve the next returned copy for its head until pickup expires.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Hotel"><small>17.06 / P2</small><h2>Hotel booking</h2><h3>Requirements and invariant</h3><p>Book or cancel one room for a half-open date interval. Permit checkout and check-in on the same date. Keep each calendar disjoint.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Hotel</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">void book(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">void cancel(…)</text>
+<path d="M404 120 L530 64.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="42.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="69.0" font-size="15" text-anchor="middle" fill="#143642">record · Stay</text>
+<path d="M404 120 L530 120.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="98.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="125.0" font-size="15" text-anchor="middle" fill="#143642">collection · TreeMap</text>
+<path d="M404 120 L530 176.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="154.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="181.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>void book(String room, String guest, LocalDate start, LocalDate end) 
+void cancel(String room, String guest, LocalDate start) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 449">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Desk</text><path d="M90.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="322.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="400.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Hotel</text><path d="M400.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">calendar</text><path d="M710.0 48 V439" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L400.0 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="81" font-size="15" text-anchor="middle" fill="#143642">book Jan 1 to 3</text></g>
+<g class="step"><path d="M400.0 142 L710.0 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="133" font-size="15" text-anchor="middle" fill="#143642">lowerEntry Jan 3</text></g>
+<g class="step"><path d="M400.0 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="185" font-size="15" text-anchor="middle" fill="#143642">put Jan 1</text></g>
+<g class="step"><path d="M90.0 246 L400.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="245.0" y="237" font-size="15" text-anchor="middle" fill="#143642">book Jan 3 to 4</text></g>
+<g class="step"><path d="M400.0 298 L710.0 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="289" font-size="15" text-anchor="middle" fill="#143642">prior ends Jan 3</text></g>
+<g class="step"><path d="M400.0 350 L710.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="555.0" y="341" font-size="15" text-anchor="middle" fill="#143642">put Jan 3</text></g>
+<g class="step"><path d="M400.0 402 L90.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="245.0" y="393" font-size="15" text-anchor="middle" fill="#143642">accepted</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>One ordered calendar per room. Stay separates guest and checkout data. Extract a RoomCalendar with reserve and release methods for independent locking.</p><aside><b>Concurrency and failure handling</b><br>One monitor makes predecessor check and insert atomic. Reject empty intervals, overlaps and cancellation by another guest.</aside><h3>Performance and trade-offs</h3><p>O(log R) per operation for R stays in a room. O(total stays + rooms) space. A global lock serializes independent rooms.</p>
+<details><summary>Java implementation</summary><pre>record Stay(String guest, LocalDate end) {}
+    static class Hotel {
+        final Map&lt;String,TreeMap&lt;LocalDate,Stay&gt;&gt; rooms=new HashMap&lt;&gt;();
+        Hotel(Set&lt;String&gt; names) { for (String room:names) rooms.put(id(room),new TreeMap&lt;&gt;()); }
+        public synchronized void book(String room, String guest, LocalDate start, LocalDate end) {
+            var cal=rooms.get(room);
+            require(cal!=null &amp;&amp; start.isBefore(end),&quot;invalid stay&quot;);
+            var prior=cal.lowerEntry(end);
+            require(prior==null || !prior.getValue().end().isAfter(start),&quot;overlap&quot;);
+            cal.put(start,new Stay(id(guest),end));
+        }
+        public synchronized void cancel(String room, String guest, LocalDate start) {
+            var cal=rooms.get(room);
+            require(cal!=null &amp;&amp; cal.containsKey(start) &amp;&amp; cal.get(start).guest().equals(guest),&quot;invalid booking&quot;);
+            cal.remove(start);
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testHotel() throws Exception {
+        var h=new Hotel(Set.of(&quot;101&quot;));
+        var d=LocalDate.of(2026,1,1);
+        h.book(&quot;101&quot;,&quot;A&quot;,d,d.plusDays(2));
+        h.book(&quot;101&quot;,&quot;B&quot;,d.plusDays(2),d.plusDays(3));
+        rejects(()-&gt;h.book(&quot;101&quot;,&quot;C&quot;,d.minusDays(1),d.plusDays(4)));
+        rejects(()-&gt;h.cancel(&quot;101&quot;,&quot;B&quot;,d));
+        h.cancel(&quot;101&quot;,&quot;A&quot;,d);
+        check(race(()-&gt;{ h.book(&quot;101&quot;,&quot;C&quot;,d,d.plusDays(2)); return true; })==1);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>Why is one predecessor enough?</summary><p> Among starts before the requested end, the latest also has the latest end because existing intervals never overlap.</p></details>
+<details><summary>What about multiple JVMs?</summary><p> Enforce non-overlap with a database exclusion constraint or lock the room row before checking.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Cinema"><small>17.07 / P2</small><h2>Movie ticket booking</h2><h3>Requirements and invariant</h3><p>Hold all requested seats for 300 seconds in one showing. Confirm only for the owner before expiry. Never sell a seat twice.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Cinema</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">UUID hold(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">Set&lt;String&gt; confirm(…)</text>
+<path d="M404 120 L530 36.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="14.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="41.0" font-size="15" text-anchor="middle" fill="#143642">record · Hold</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">interface · LongSupplier</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+<path d="M404 120 L530 204.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="182.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="209.0" font-size="15" text-anchor="middle" fill="#143642">collection · Set</text>
+</svg></section><h3>Interface contracts</h3><pre>UUID hold(String buyer, Set&lt;String&gt; wanted) 
+Set&lt;String&gt; confirm(UUID key, String buyer) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 501">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Buyer</text><path d="M90.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Cinema</text><path d="M296.66666666666663 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">clock</text><path d="M503.3333333333333 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">holds</text><path d="M710.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">hold A</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">read 0</text></g>
+<g class="step"><path d="M296.66666666666663 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="185" font-size="15" text-anchor="middle" fill="#143642">store deadline 300</text></g>
+<g class="step"><path d="M90.0 246 L296.66666666666663 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="237" font-size="15" text-anchor="middle" fill="#143642">confirm at 300</text></g>
+<g class="step"><path d="M296.66666666666663 298 L503.3333333333333 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="289" font-size="15" text-anchor="middle" fill="#143642">read 300</text></g>
+<g class="step"><path d="M296.66666666666663 350 L90.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="341" font-size="15" text-anchor="middle" fill="#143642">expired</text></g>
+<g class="step"><path d="M90.0 402 L296.66666666666663 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="393" font-size="15" text-anchor="middle" fill="#143642">hold A again</text></g>
+<g class="step"><path d="M296.66666666666663 454 L710.0 454" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="445" font-size="15" text-anchor="middle" fill="#143642">replace expired hold</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Reservation pattern with an injected clock. Hold snapshots seat IDs. A different clock must preserve monotonic seconds for valid substitution.</p><aside><b>Concurrency and failure handling</b><br>A show monitor covers group validation and mutation. Wrong buyers and expired keys fail. Cleanup runs on new holds. Use one instance per show.</aside><h3>Performance and trade-offs</h3><p>With hash sets, expected O(H + K + sum of smaller set sizes) for H live or expired holds and K requested seats. Space O(seats). A seat index speeds conflict detection.</p>
+<details><summary>Java implementation</summary><pre>record Hold(String buyer, Set&lt;String&gt; seats, long deadline) {}
+    static class Cinema {
+        final Set&lt;String&gt; seats;
+        final Set&lt;String&gt; sold=new HashSet&lt;&gt;();
+        final Map&lt;UUID,Hold&gt; holds=new HashMap&lt;&gt;();
+        final LongSupplier clock;
+        Cinema(Set&lt;String&gt; seats, LongSupplier clock) {
+            this.seats=Set.copyOf(seats); this.clock=clock;
+        }
+        public synchronized UUID hold(String buyer, Set&lt;String&gt; wanted) {
+            long now=clock.getAsLong();
+            holds.values().removeIf(h-&gt;h.deadline()&lt;=now);
+            var target=Set.copyOf(wanted);
+            require(!target.isEmpty() &amp;&amp; seats.containsAll(target) &amp;&amp; Collections.disjoint(target,sold)
+                &amp;&amp; holds.values().stream().allMatch(h-&gt;Collections.disjoint(target,h.seats())),&quot;unavailable&quot;);
+            var key=UUID.randomUUID();
+            holds.put(key,new Hold(id(buyer),target,Math.addExact(now,300)));
+            return key;
+        }
+        public synchronized Set&lt;String&gt; confirm(UUID key, String buyer) {
+            var h=holds.get(key);
+            require(h!=null &amp;&amp; h.buyer().equals(buyer) &amp;&amp; clock.getAsLong()&lt;h.deadline(),&quot;invalid hold&quot;);
+            sold.addAll(h.seats());
+            holds.remove(key);
+            return h.seats();
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testCinema() throws Exception {
+        long[] time={0};
+        var c=new Cinema(Set.of(&quot;A&quot;,&quot;B&quot;),()-&gt;time[0]);
+        var key=c.hold(&quot;p&quot;,Set.of(&quot;A&quot;));
+        rejects(()-&gt;c.hold(&quot;q&quot;,Set.of(&quot;A&quot;,&quot;B&quot;)));
+        time[0]=300;
+        rejects(()-&gt;c.confirm(key,&quot;p&quot;));
+        var next=c.hold(&quot;q&quot;,Set.of(&quot;A&quot;));
+        rejects(()-&gt;c.confirm(next,&quot;p&quot;));
+        check(c.confirm(next,&quot;q&quot;).contains(&quot;A&quot;));
+        rejects(()-&gt;c.hold(&quot;p&quot;,Set.of(&quot;A&quot;)));
+        check(race(()-&gt;c.hold(&quot;p&quot;,Set.of(&quot;B&quot;))!=null)==1);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>Payment arrives at expiry. What now?</summary><p> Confirm against the original hold atomically. If it failed, void or refund through an idempotent workflow.</p></details>
+<details><summary>How to scale popular shows?</summary><p> Use one owner per show or lock seat rows in stable order within one transaction.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Cart"><small>17.08 / P2</small><h2>Shopping cart</h2><h3>Requirements and invariant</h3><p>Set absolute quantities, remove with zero, total a fixed price list and return an immutable order on checkout. Preserve the cart on arithmetic failure.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Cart</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">void set(…)</text>
+<text x="214" y="143" font-size="15" text-anchor="middle" fill="#143642">long total(…)</text>
+<text x="214" y="175" font-size="15" text-anchor="middle" fill="#143642">Order checkout(…)</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">record · Order</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>void set(String sku, int qty) 
+long total() 
+Order checkout() </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 397">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Shopper</text><path d="M90.0 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Cart</text><path d="M296.66666666666663 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">items</text><path d="M503.3333333333333 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">prices</text><path d="M710.0 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">set tea 2</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">store 2</text></g>
+<g class="step"><path d="M90.0 194 L296.66666666666663 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="185" font-size="15" text-anchor="middle" fill="#143642">checkout</text></g>
+<g class="step"><path d="M296.66666666666663 246 L710.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="237" font-size="15" text-anchor="middle" fill="#143642">read 15</text></g>
+<g class="step"><path d="M296.66666666666663 298 L503.3333333333333 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="289" font-size="15" text-anchor="middle" fill="#143642">snapshot and clear</text></g>
+<g class="step"><path d="M296.66666666666663 350 L90.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="341" font-size="15" text-anchor="middle" fill="#143642">order total 30</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Snapshot pattern. Order separates purchase history from editable lines. Extract a pricing policy to add discounts without changing cart mutation.</p><aside><b>Concurrency and failure handling</b><br>Per-cart lock serializes checkout and edits. Empty checkout and unknown products fail. Exact arithmetic detects overflow before clear.</aside><h3>Performance and trade-offs</h3><p>Expected O(1) edits and O(L) total or checkout, O(L) snapshot for L lines. Recalculation avoids stale cached totals.</p>
+<details><summary>Java implementation</summary><pre>record Order(Map&lt;String,Integer&gt; items, long total) {}
+    static class Cart {
+        final Map&lt;String,Long&gt; prices;
+        final Map&lt;String,Integer&gt; items=new HashMap&lt;&gt;();
+        Cart(Map&lt;String,Long&gt; prices) {
+            this.prices=Map.copyOf(prices);
+            prices.values().forEach(Designs::positive);
+        }
+        public synchronized void set(String sku, int qty) {
+            require(prices.containsKey(id(sku)) &amp;&amp; qty&gt;=0,&quot;invalid line&quot;);
+            if (qty==0) items.remove(sku);
+            else items.put(sku,qty);
+        }
+        public synchronized long total() {
+            long sum=0;
+            for (var e:items.entrySet())
+                sum=Math.addExact(sum,Math.multiplyExact(prices.get(e.getKey()),(long)e.getValue()));
+            return sum;
+        }
+        public synchronized Order checkout() {
+            require(!items.isEmpty(),&quot;empty cart&quot;);
+            var order=new Order(Map.copyOf(items),total());
+            items.clear();
+            return order;
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testCart() {
+        var c=new Cart(Map.of(&quot;tea&quot;,15L,&quot;max&quot;,Long.MAX_VALUE));
+        c.set(&quot;tea&quot;,2);
+        check(c.checkout().total()==30 &amp;&amp; c.total()==0);
+        rejects(c::checkout);
+        c.set(&quot;max&quot;,2);
+        try { c.checkout(); throw new AssertionError(); }
+        catch (ArithmeticException expected) { checks++; }
+        c.set(&quot;max&quot;,1);
+        check(c.total()==Long.MAX_VALUE);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>What if two tabs edit?</summary><p> Require an expected version and reject stale writes.</p></details>
+<details><summary>Where is stock reserved?</summary><p> In a separate inventory operation before final purchase. Persist order and reservation references before clearing a durable cart.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Gateway"><small>17.09 / P2</small><h2>Payment gateway</h2><h3>Requirements and invariant</h3><p>Charge one amount per key. Replay the recorded outcome, reject changed amounts and preserve uncertainty after a processor exception.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Gateway</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">Outcome pay(…)</text>
+<path d="M404 120 L530 36.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="14.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="41.0" font-size="15" text-anchor="middle" fill="#143642">interface · Processor</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">record · Attempt</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">enum · Outcome</text>
+<path d="M404 120 L530 204.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="182.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="209.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>Outcome pay(String key, long amount) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 501">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Merchant</text><path d="M90.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Gateway</text><path d="M296.66666666666663 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">history</text><path d="M503.3333333333333 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Processor</text><path d="M710.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">pay order 500</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">store UNKNOWN</text></g>
+<g class="step"><path d="M296.66666666666663 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="185" font-size="15" text-anchor="middle" fill="#143642">charge once</text></g>
+<g class="step"><path d="M710.0 246 L296.66666666666663 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="503.3333333333333" y="237" font-size="15" text-anchor="middle" fill="#143642">APPROVED</text></g>
+<g class="step"><path d="M296.66666666666663 298 L503.3333333333333 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="289" font-size="15" text-anchor="middle" fill="#143642">record result</text></g>
+<g class="step"><path d="M90.0 350 L296.66666666666663 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="341" font-size="15" text-anchor="middle" fill="#143642">retry order 500</text></g>
+<g class="step"><path d="M296.66666666666663 402 L503.3333333333333 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="393" font-size="15" text-anchor="middle" fill="#143642">read result</text></g>
+<g class="step"><path d="M296.66666666666663 454 L90.0 454" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="445" font-size="15" text-anchor="middle" fill="#143642">APPROVED</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Gateway facade and Processor adapter. Dependency inversion allows a fake or provider adapter. Keep the same key semantics across implementations.</p><aside><b>Concurrency and failure handling</b><br>The monitor spans the provider call. A slow call blocks unrelated keys. Exceptions yield UNKNOWN and repeats return that status without charging again.</aside><h3>Performance and trade-offs</h3><p>Expected O(1) history access plus provider latency. O(keys) memory. No eviction or recovery after restart.</p>
+<details><summary>Java implementation</summary><pre>enum Outcome { APPROVED, DECLINED, UNKNOWN }
+    interface Processor { Outcome charge(String key, long amount); }
+    record Attempt(long amount, Outcome result) {}
+    static class Gateway {
+        final Processor processor;
+        final Map&lt;String,Attempt&gt; history=new HashMap&lt;&gt;();
+        Gateway(Processor p) { processor=Objects.requireNonNull(p); }
+        public synchronized Outcome pay(String key, long amount) {
+            positive(amount);
+            var old=history.get(id(key));
+            if (old!=null) {
+                require(old.amount()==amount,&quot;key conflict&quot;);
+                return old.result();
+            }
+            history.put(key,new Attempt(amount,Outcome.UNKNOWN));
+            try {
+                var result=Objects.requireNonNull(processor.charge(key,amount));
+                history.put(key,new Attempt(amount,result));
+                return result;
+            } catch (RuntimeException failure) { return Outcome.UNKNOWN; }
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testGateway() throws Exception {
+        int[] calls={0};
+        var g=new Gateway((k,a)-&gt;{ calls[0]++; return Outcome.APPROVED; });
+        check(race(()-&gt;g.pay(&quot;order&quot;,500)==Outcome.APPROVED)==32);
+        check(calls[0]==1);
+        rejects(()-&gt;g.pay(&quot;order&quot;,501));
+        var slow=new Gateway((k,a)-&gt;{ throw new IllegalStateException(); });
+        check(slow.pay(&quot;x&quot;,5)==Outcome.UNKNOWN);
+        check(new Gateway((k,a)-&gt;Outcome.DECLINED).pay(&quot;x&quot;,5)==Outcome.DECLINED);
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>How to avoid charging twice across crashes?</summary><p> Persist a unique merchant key with a request fingerprint, forward the same provider key and reconcile ambiguous attempts.</p></details>
+<details><summary>Why distinguish a decline from a timeout?</summary><p> A decline is definitive. A timeout can hide a successful debit.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Notifications"><small>17.10 / P2</small><h2>Notification framework</h2><h3>Requirements and invariant</h3><p>Deliver a message to every configured channel and report each outcome. Failure in one adapter must allow the others to run.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Notifications</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">Map&lt;String,Boolean&gt; deliver(…)</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">interface · Channel</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>Map&lt;String,Boolean&gt; deliver(String recipient, String body) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 397">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Caller</text><path d="M90.0 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Notifications</text><path d="M296.66666666666663 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">mail</text><path d="M503.3333333333333 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">sms</text><path d="M710.0 48 V387" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">deliver A Hi</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">send</text></g>
+<g class="step"><path d="M503.3333333333333 194 L296.66666666666663 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="400.0" y="185" font-size="15" text-anchor="middle" fill="#143642">success</text></g>
+<g class="step"><path d="M296.66666666666663 246 L710.0 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="237" font-size="15" text-anchor="middle" fill="#143642">send</text></g>
+<g class="step"><path d="M710.0 298 L296.66666666666663 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="503.3333333333333" y="289" font-size="15" text-anchor="middle" fill="#143642">exception</text></g>
+<g class="step"><path d="M296.66666666666663 350 L90.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="341" font-size="15" text-anchor="middle" fill="#143642">mail true and sms false</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Fan-out with channel adapters. A narrow Channel interface isolates transport details. Add push by registering another adapter.</p><aside><b>Concurrency and failure handling</b><br>Immutable configuration and local reports allow parallel callers if adapters are thread-safe. Runtime failures become false. Delivery order is unspecified.</aside><h3>Performance and trade-offs</h3><p>O(C log C) report construction plus summed send times, O(C) space. Sequential calls limit resource use but a hung channel blocks completion.</p>
+<details><summary>Java implementation</summary><pre>interface Channel { void send(String recipient, String body); }
+    static class Notifications {
+        final Map&lt;String,Channel&gt; channels;
+        Notifications(Map&lt;String,Channel&gt; channels) { this.channels=Map.copyOf(channels); }
+        public Map&lt;String,Boolean&gt; deliver(String recipient, String body) {
+            id(recipient); id(body);
+            Map&lt;String,Boolean&gt; report=new TreeMap&lt;&gt;();
+            channels.forEach((name,channel)-&gt;{
+                try { channel.send(recipient,body); report.put(name,true); }
+                catch (RuntimeException failure) { report.put(name,false); }
+            });
+            return Map.copyOf(report);
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testNotifications() {
+        var received=new ArrayList&lt;String&gt;();
+        var n=new Notifications(Map.of(&quot;mail&quot;,(r,b)-&gt;received.add(r+b),
+            &quot;sms&quot;,(r,b)-&gt;{throw new IllegalStateException();}));
+        check(n.deliver(&quot;A&quot;,&quot;Hi&quot;).equals(Map.of(&quot;mail&quot;,true,&quot;sms&quot;,false)));
+        check(received.equals(List.of(&quot;AHi&quot;)));
+        rejects(()-&gt;n.deliver(&quot;&quot;,&quot;Hi&quot;));
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>How would retries avoid duplicate emails?</summary><p> Store a message and channel ID with delivery state and use provider deduplication where available.</p></details>
+<details><summary>Does success prove receipt?</summary><p> It means the adapter returned normally. Track delivery receipts separately.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Logger"><small>17.11 / P2</small><h2>Logging framework</h2><h3>Requirements and invariant</h3><p>Filter below a minimum level, fan out an immutable event in registration order and count failed writes. Continue after each adapter exception.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Logger</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">int log(…)</text>
+<path d="M404 120 L530 36.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="14.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="41.0" font-size="15" text-anchor="middle" fill="#143642">enum · Level</text>
+<path d="M404 120 L530 92.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="70.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="97.0" font-size="15" text-anchor="middle" fill="#143642">record · Event</text>
+<path d="M404 120 L530 148.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="126.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="153.0" font-size="15" text-anchor="middle" fill="#143642">interface · Sink</text>
+<path d="M404 120 L530 204.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="182.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="209.0" font-size="15" text-anchor="middle" fill="#143642">collection · List</text>
+</svg></section><h3>Interface contracts</h3><pre>int log(Level level, String message) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 501">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">App</text><path d="M90.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Logger</text><path d="M296.66666666666663 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">Sink A</text><path d="M503.3333333333333 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Sink B</text><path d="M710.0 48 V491" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">DEBUG skip</text></g>
+<g class="step"><path d="M296.66666666666663 142 L90.0 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="133" font-size="15" text-anchor="middle" fill="#143642">zero failures</text></g>
+<g class="step"><path d="M90.0 194 L296.66666666666663 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="185" font-size="15" text-anchor="middle" fill="#143642">INFO start</text></g>
+<g class="step"><path d="M296.66666666666663 246 L503.3333333333333 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="237" font-size="15" text-anchor="middle" fill="#143642">write</text></g>
+<g class="step"><path d="M503.3333333333333 298 L296.66666666666663 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="400.0" y="289" font-size="15" text-anchor="middle" fill="#143642">exception</text></g>
+<g class="step"><path d="M296.66666666666663 350 L710.0 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="341" font-size="15" text-anchor="middle" fill="#143642">write</text></g>
+<g class="step"><path d="M710.0 402 L296.66666666666663 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="503.3333333333333" y="393" font-size="15" text-anchor="middle" fill="#143642">success</text></g>
+<g class="step"><path d="M296.66666666666663 454 L90.0 454" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="445" font-size="15" text-anchor="middle" fill="#143642">one failure</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Composite-style dispatch and sink adapters. Sink has one operation. Wrap a sink with a formatter or redaction decorator without changing routing.</p><aside><b>Concurrency and failure handling</b><br>One logger monitor orders calls. Sinks must avoid recursive logging and lock cycles. Runtime failures increment a counter without logging recursively.</aside><h3>Performance and trade-offs</h3><p>O(1) filtered, O(S) dispatch plus I/O, O(S) configuration. Slow sinks block all producers.</p>
+<details><summary>Java implementation</summary><pre>enum Level { DEBUG, INFO, WARN, ERROR }
+    record Event(Level level, String message) {}
+    interface Sink { void write(Event event); }
+    static class Logger {
+        final Level threshold;
+        final List&lt;Sink&gt; sinks;
+        Logger(Level level, List&lt;Sink&gt; sinks) {
+            threshold=Objects.requireNonNull(level); this.sinks=List.copyOf(sinks);
+        }
+        public synchronized int log(Level level, String message) {
+            if (level.compareTo(threshold)&lt;0) return 0;
+            var event=new Event(level,id(message));
+            int errors=0;
+            for (var sink:sinks) {
+                try { sink.write(event); }
+                catch (RuntimeException failure) { errors++; }
+            }
+            return errors;
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testLogger() {
+        var events=new ArrayList&lt;Event&gt;();
+        var l=new Logger(Level.INFO,List.of(e-&gt;{throw new IllegalStateException();},events::add));
+        check(l.log(Level.DEBUG,&quot;skip&quot;)==0 &amp;&amp; events.isEmpty());
+        check(l.log(Level.INFO,&quot;start&quot;)==1);
+        check(events.equals(List.of(new Event(Level.INFO,&quot;start&quot;))));
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>How to make it asynchronous?</summary><p> Use a bounded queue and one consumer. Define drop or block rules by severity and drain on shutdown.</p></details>
+<details><summary>Why return a count?</summary><p> It exposes partial failure cheaply. Per-sink diagnostics need separate metrics.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<article id="Limiter"><small>17.12 / P2</small><h2>Rate limiter</h2><h3>Requirements and invariant</h3><p>Allow at most N accepted requests per key in the rolling interval (now − window, now]. Ignore denied requests and expire the left boundary exactly.</p><h3>Class diagram</h3><section><svg viewBox="0 0 800 240">
+<rect x="24" y="38" width="380" height="168" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="214" y="68" font-size="15" text-anchor="middle" fill="#143642">Limiter</text><path d="M25 82 L403 82" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/>
+<text x="214" y="111" font-size="15" text-anchor="middle" fill="#143642">boolean allow(…)</text>
+<path d="M404 120 L530 64.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><rect x="532" y="42.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="69.0" font-size="15" text-anchor="middle" fill="#143642">interface · LongSupplier</text>
+<path d="M404 120 L530 120.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="98.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="125.0" font-size="15" text-anchor="middle" fill="#143642">collection · Deque</text>
+<path d="M404 120 L530 176.0" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><rect x="532" y="154.0" width="244" height="44" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="654" y="181.0" font-size="15" text-anchor="middle" fill="#143642">collection · Map</text>
+</svg></section><h3>Interface contracts</h3><pre>boolean allow(String key) </pre><h3>Sequence diagram</h3><div><button onclick="show(this,1)">Step</button><button onclick="show(this,-1)">Back</button><button onclick="show(this,0)">Show all</button><output>All messages</output><section>
+<svg viewBox="0 0 800 553">
+<rect x="12.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="90.0" y="35" font-size="15" text-anchor="middle" fill="#143642">Client</text><path d="M90.0 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="218.66666666666663" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="296.66666666666663" y="35" font-size="15" text-anchor="middle" fill="#143642">Limiter</text><path d="M296.66666666666663 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="425.3333333333333" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="503.3333333333333" y="35" font-size="15" text-anchor="middle" fill="#143642">clock</text><path d="M503.3333333333333 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<rect x="632.0" y="12" width="156" height="36" rx="8" fill="#e3f1eb" stroke="#87aca6"/><text x="710.0" y="35" font-size="15" text-anchor="middle" fill="#143642">queue</text><path d="M710.0 48 V543" stroke="#95aaa8" stroke-dasharray="4 4"/>
+<g class="step"><path d="M90.0 90 L296.66666666666663 90" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="81" font-size="15" text-anchor="middle" fill="#143642">allow A twice</text></g>
+<g class="step"><path d="M296.66666666666663 142 L503.3333333333333 142" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="400.0" y="133" font-size="15" text-anchor="middle" fill="#143642">read 0</text></g>
+<g class="step"><path d="M296.66666666666663 194 L710.0 194" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="185" font-size="15" text-anchor="middle" fill="#143642">append 0 twice</text></g>
+<g class="step"><path d="M90.0 246 L296.66666666666663 246" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="237" font-size="15" text-anchor="middle" fill="#143642">allow A at 9</text></g>
+<g class="step"><path d="M296.66666666666663 298 L90.0 298" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="289" font-size="15" text-anchor="middle" fill="#143642">denied</text></g>
+<g class="step"><path d="M90.0 350 L296.66666666666663 350" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="193.33333333333331" y="341" font-size="15" text-anchor="middle" fill="#143642">allow A at 10</text></g>
+<g class="step"><path d="M296.66666666666663 402 L710.0 402" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="393" font-size="15" text-anchor="middle" fill="#143642">remove both zeros</text></g>
+<g class="step"><path d="M296.66666666666663 454 L710.0 454" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="0" marker-end="url(#arrow)"/><text x="503.3333333333333" y="445" font-size="15" text-anchor="middle" fill="#143642">append 10</text></g>
+<g class="step"><path d="M296.66666666666663 506 L90.0 506" stroke="#397676" fill="none" stroke-width="1.6" stroke-dasharray="5" marker-end="url(#arrow)"/><text x="193.33333333333331" y="497" font-size="15" text-anchor="middle" fill="#143642">allowed</text></g>
+</svg></section></div><h3>Patterns, SOLID and extension</h3><p>Sliding window log with a clock strategy. LongSupplier makes time deterministic. Introduce a common admission interface for token bucket alternatives.</p><aside><b>Concurrency and failure handling</b><br>Serialize prune, count and append. Require nonnegative monotonic seconds. A global lock simplifies correctness but creates cross-key contention.</aside><h3>Performance and trade-offs</h3><p>Amortized O(1), worst O(N) cleanup. O(keys × N) timestamps. Idle keys persist and need coordinated eviction.</p>
+<details><summary>Java implementation</summary><pre>static class Limiter {
+        final int limit;
+        final long window;
+        final LongSupplier clock;
+        final Map&lt;String,Deque&lt;Long&gt;&gt; hits=new HashMap&lt;&gt;();
+        Limiter(int limit, long seconds, LongSupplier clock) {
+            positive(limit); positive(seconds);
+            this.limit=limit; window=seconds; this.clock=clock;
+        }
+        public synchronized boolean allow(String key) {
+            long now=clock.getAsLong();
+            require(now&gt;=0,&quot;negative clock&quot;);
+            var q=hits.computeIfAbsent(id(key),k-&gt;new ArrayDeque&lt;&gt;());
+            while (!q.isEmpty() &amp;&amp; q.peekFirst()&lt;=now-window) q.removeFirst();
+            if (q.size()&gt;=limit) return false;
+            q.addLast(now);
+            return true;
+        }
+    }</pre></details><details><summary>Unit tests</summary><pre>static void testLimiter() throws Exception {
+        long[] time={0};
+        var l=new Limiter(2,10,()-&gt;time[0]);
+        check(race(()-&gt;l.allow(&quot;A&quot;))==2);
+        check(l.allow(&quot;B&quot;));
+        time[0]=9;
+        check(!l.allow(&quot;A&quot;));
+        time[0]=10;
+        check(l.allow(&quot;A&quot;));
+    }</pre></details><h3>Interview practice</h3>
+<details><summary>Why avoid a fixed window?</summary><p> Requests on both sides of a boundary can consume two full quotas in a short burst.</p></details>
+<details><summary>How to enforce across replicas?</summary><p> Route each key to one owner or atomically prune, count and insert in a shared store using a common clock.</p></details>
+<br><a href="#top">↑ Contents</a></article>
+<details><summary>Complete Designs.java including shared helpers and test runner</summary><pre>import java.util.*;
+import java.time.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+
+public class Designs {
+    static void require(boolean ok, String message) {
+        if (!ok) throw new IllegalArgumentException(message);
+    }
+    static String id(String s) {
+        require(s != null &amp;&amp; !s.isBlank(), &quot;missing identifier&quot;);
+        return s;
+    }
+    static void positive(long n) { require(n &gt; 0, &quot;expected positive value&quot;); }
+
+    record Ticket(String plate, int bay, long minute) {}
+    static class Parking {
+        final TreeSet&lt;Integer&gt; free = new TreeSet&lt;&gt;();
+        final Map&lt;String,Ticket&gt; active = new HashMap&lt;&gt;();
+        final long hourly;
+        Parking(int bays, long rate) {
+            positive(bays); positive(rate); hourly = rate;
+            for (int i=0; i&lt;bays; i++) free.add(i);
+        }
+        public synchronized Ticket enter(String plate, long minute) {
+            require(minute&gt;=0 &amp;&amp; !active.containsKey(id(plate)), &quot;invalid entry&quot;);
+            require(!free.isEmpty(), &quot;full&quot;);
+            var t = new Ticket(plate, free.pollFirst(), minute);
+            active.put(plate,t);
+            return t;
+        }
+        public synchronized long exit(String plate, long minute) {
+            var t = active.get(plate);
+            require(t!=null &amp;&amp; minute&gt;=t.minute(), &quot;invalid exit&quot;);
+            long fee = Math.multiplyExact(hourly, 1 + Math.max(0,minute-t.minute()-1)/60);
+            active.remove(plate);
+            free.add(t.bay());
+            return fee;
+        }
+    }
+
+    record Car(int floor, boolean open) {}
+    static class Elevator {
+        final int top;
+        int floor;
+        boolean open;
+        final LinkedHashSet&lt;Integer&gt; stops = new LinkedHashSet&lt;&gt;();
+        Elevator(int top) { positive(top); this.top=top; }
+        public synchronized void request(int target) {
+            require(target&gt;=0 &amp;&amp; target&lt;=top,&quot;unknown floor&quot;);
+            stops.add(target);
+        }
+        public synchronized Car tick() {
+            if (open) open=false;
+            else if (!stops.isEmpty()) {
+                int target=stops.iterator().next();
+                floor+=Integer.compare(target,floor);
+                if (floor==target) {
+                    stops.remove(target);
+                    open=true;
+                }
+            }
+            return new Car(floor,open);
+        }
+    }
+
+    record Slot(long price, int stock) {
+        Slot { positive(price); require(stock&gt;=0,&quot;negative stock&quot;); }
+    }
+    static class Vending {
+        final Map&lt;String,Slot&gt; slots;
+        long credit;
+        Vending(Map&lt;String,Slot&gt; catalog) { slots=new HashMap&lt;&gt;(Map.copyOf(catalog)); }
+        public synchronized void insert(long amount) {
+            positive(amount);
+            credit=Math.addExact(credit,amount);
+        }
+        public synchronized long cancel() {
+            long refund=credit;
+            credit=0;
+            return refund;
+        }
+        public synchronized long buy(String sku) {
+            var s=slots.get(id(sku));
+            require(s!=null &amp;&amp; s.stock()&gt;0,&quot;unavailable&quot;);
+            require(credit&gt;=s.price(),&quot;insufficient credit&quot;);
+            slots.put(sku,new Slot(s.price(),s.stock()-1));
+            credit-=s.price();
+            return cancel();
+        }
+    }
+
+    interface Auth { boolean accepts(String account, String token); }
+    static class ATM {
+        final Auth auth;
+        final Map&lt;String,Long&gt; ledger;
+        long cash;
+        ATM(Auth auth, Map&lt;String,Long&gt; opening, long cash) {
+            this.auth=Objects.requireNonNull(auth);
+            ledger=new HashMap&lt;&gt;(Map.copyOf(opening));
+            require(cash&gt;=0 &amp;&amp; cash%100==0 &amp;&amp; ledger.values().stream().allMatch(n-&gt;n&gt;=0),&quot;opening values&quot;);
+            this.cash=cash;
+        }
+        public synchronized long balance(String account, String token) {
+            require(auth.accepts(id(account),id(token)) &amp;&amp; ledger.containsKey(account),&quot;access denied&quot;);
+            return ledger.get(account);
+        }
+        public synchronized long withdraw(String account, String token, long amount) {
+            long b=balance(account,token);
+            positive(amount);
+            require(amount%100==0 &amp;&amp; amount&lt;=cash &amp;&amp; amount&lt;=b,&quot;cannot dispense&quot;);
+            cash-=amount;
+            ledger.put(account,b-amount);
+            return b-amount;
+        }
+    }
+
+    record Loan(String reader, LocalDate due) {}
+    static class Library {
+        final Set&lt;String&gt; copies;
+        final Map&lt;String,Loan&gt; loans=new HashMap&lt;&gt;();
+        Library(Set&lt;String&gt; copies) { this.copies=Set.copyOf(copies); }
+        public synchronized Loan borrow(String copy, String reader, LocalDate today) {
+            require(copies.contains(id(copy)) &amp;&amp; !loans.containsKey(copy),&quot;unavailable&quot;);
+            var loan=new Loan(id(reader),today.plusDays(14));
+            loans.put(copy,loan);
+            return loan;
+        }
+        public synchronized long giveBack(String copy, String reader, LocalDate today) {
+            var loan=loans.get(copy);
+            require(loan!=null &amp;&amp; loan.reader().equals(reader) &amp;&amp;
+                !today.isBefore(loan.due().minusDays(14)),&quot;invalid return&quot;);
+            loans.remove(copy);
+            return Math.max(0,today.toEpochDay()-loan.due().toEpochDay());
+        }
+    }
+
+    record Stay(String guest, LocalDate end) {}
+    static class Hotel {
+        final Map&lt;String,TreeMap&lt;LocalDate,Stay&gt;&gt; rooms=new HashMap&lt;&gt;();
+        Hotel(Set&lt;String&gt; names) { for (String room:names) rooms.put(id(room),new TreeMap&lt;&gt;()); }
+        public synchronized void book(String room, String guest, LocalDate start, LocalDate end) {
+            var cal=rooms.get(room);
+            require(cal!=null &amp;&amp; start.isBefore(end),&quot;invalid stay&quot;);
+            var prior=cal.lowerEntry(end);
+            require(prior==null || !prior.getValue().end().isAfter(start),&quot;overlap&quot;);
+            cal.put(start,new Stay(id(guest),end));
+        }
+        public synchronized void cancel(String room, String guest, LocalDate start) {
+            var cal=rooms.get(room);
+            require(cal!=null &amp;&amp; cal.containsKey(start) &amp;&amp; cal.get(start).guest().equals(guest),&quot;invalid booking&quot;);
+            cal.remove(start);
+        }
+    }
+
+    record Hold(String buyer, Set&lt;String&gt; seats, long deadline) {}
+    static class Cinema {
+        final Set&lt;String&gt; seats;
+        final Set&lt;String&gt; sold=new HashSet&lt;&gt;();
+        final Map&lt;UUID,Hold&gt; holds=new HashMap&lt;&gt;();
+        final LongSupplier clock;
+        Cinema(Set&lt;String&gt; seats, LongSupplier clock) {
+            this.seats=Set.copyOf(seats); this.clock=clock;
+        }
+        public synchronized UUID hold(String buyer, Set&lt;String&gt; wanted) {
+            long now=clock.getAsLong();
+            holds.values().removeIf(h-&gt;h.deadline()&lt;=now);
+            var target=Set.copyOf(wanted);
+            require(!target.isEmpty() &amp;&amp; seats.containsAll(target) &amp;&amp; Collections.disjoint(target,sold)
+                &amp;&amp; holds.values().stream().allMatch(h-&gt;Collections.disjoint(target,h.seats())),&quot;unavailable&quot;);
+            var key=UUID.randomUUID();
+            holds.put(key,new Hold(id(buyer),target,Math.addExact(now,300)));
+            return key;
+        }
+        public synchronized Set&lt;String&gt; confirm(UUID key, String buyer) {
+            var h=holds.get(key);
+            require(h!=null &amp;&amp; h.buyer().equals(buyer) &amp;&amp; clock.getAsLong()&lt;h.deadline(),&quot;invalid hold&quot;);
+            sold.addAll(h.seats());
+            holds.remove(key);
+            return h.seats();
+        }
+    }
+
+    record Order(Map&lt;String,Integer&gt; items, long total) {}
+    static class Cart {
+        final Map&lt;String,Long&gt; prices;
+        final Map&lt;String,Integer&gt; items=new HashMap&lt;&gt;();
+        Cart(Map&lt;String,Long&gt; prices) {
+            this.prices=Map.copyOf(prices);
+            prices.values().forEach(Designs::positive);
+        }
+        public synchronized void set(String sku, int qty) {
+            require(prices.containsKey(id(sku)) &amp;&amp; qty&gt;=0,&quot;invalid line&quot;);
+            if (qty==0) items.remove(sku);
+            else items.put(sku,qty);
+        }
+        public synchronized long total() {
+            long sum=0;
+            for (var e:items.entrySet())
+                sum=Math.addExact(sum,Math.multiplyExact(prices.get(e.getKey()),(long)e.getValue()));
+            return sum;
+        }
+        public synchronized Order checkout() {
+            require(!items.isEmpty(),&quot;empty cart&quot;);
+            var order=new Order(Map.copyOf(items),total());
+            items.clear();
+            return order;
+        }
+    }
+
+    enum Outcome { APPROVED, DECLINED, UNKNOWN }
+    interface Processor { Outcome charge(String key, long amount); }
+    record Attempt(long amount, Outcome result) {}
+    static class Gateway {
+        final Processor processor;
+        final Map&lt;String,Attempt&gt; history=new HashMap&lt;&gt;();
+        Gateway(Processor p) { processor=Objects.requireNonNull(p); }
+        public synchronized Outcome pay(String key, long amount) {
+            positive(amount);
+            var old=history.get(id(key));
+            if (old!=null) {
+                require(old.amount()==amount,&quot;key conflict&quot;);
+                return old.result();
+            }
+            history.put(key,new Attempt(amount,Outcome.UNKNOWN));
+            try {
+                var result=Objects.requireNonNull(processor.charge(key,amount));
+                history.put(key,new Attempt(amount,result));
+                return result;
+            } catch (RuntimeException failure) { return Outcome.UNKNOWN; }
+        }
+    }
+
+    interface Channel { void send(String recipient, String body); }
+    static class Notifications {
+        final Map&lt;String,Channel&gt; channels;
+        Notifications(Map&lt;String,Channel&gt; channels) { this.channels=Map.copyOf(channels); }
+        public Map&lt;String,Boolean&gt; deliver(String recipient, String body) {
+            id(recipient); id(body);
+            Map&lt;String,Boolean&gt; report=new TreeMap&lt;&gt;();
+            channels.forEach((name,channel)-&gt;{
+                try { channel.send(recipient,body); report.put(name,true); }
+                catch (RuntimeException failure) { report.put(name,false); }
+            });
+            return Map.copyOf(report);
+        }
+    }
+
+    enum Level { DEBUG, INFO, WARN, ERROR }
+    record Event(Level level, String message) {}
+    interface Sink { void write(Event event); }
+    static class Logger {
+        final Level threshold;
+        final List&lt;Sink&gt; sinks;
+        Logger(Level level, List&lt;Sink&gt; sinks) {
+            threshold=Objects.requireNonNull(level); this.sinks=List.copyOf(sinks);
+        }
+        public synchronized int log(Level level, String message) {
+            if (level.compareTo(threshold)&lt;0) return 0;
+            var event=new Event(level,id(message));
+            int errors=0;
+            for (var sink:sinks) {
+                try { sink.write(event); }
+                catch (RuntimeException failure) { errors++; }
+            }
+            return errors;
+        }
+    }
+
+    static class Limiter {
+        final int limit;
+        final long window;
+        final LongSupplier clock;
+        final Map&lt;String,Deque&lt;Long&gt;&gt; hits=new HashMap&lt;&gt;();
+        Limiter(int limit, long seconds, LongSupplier clock) {
+            positive(limit); positive(seconds);
+            this.limit=limit; window=seconds; this.clock=clock;
+        }
+        public synchronized boolean allow(String key) {
+            long now=clock.getAsLong();
+            require(now&gt;=0,&quot;negative clock&quot;);
+            var q=hits.computeIfAbsent(id(key),k-&gt;new ArrayDeque&lt;&gt;());
+            while (!q.isEmpty() &amp;&amp; q.peekFirst()&lt;=now-window) q.removeFirst();
+            if (q.size()&gt;=limit) return false;
+            q.addLast(now);
+            return true;
+        }
+    }
+    static int checks;
+    static void check(boolean condition) {
+        if (!condition) throw new AssertionError(&quot;check &quot;+(checks+1));
+        checks++;
+    }
+    static void rejects(Runnable call) {
+        try { call.run(); }
+        catch (IllegalArgumentException expected) { checks++; return; }
+        throw new AssertionError(&quot;expected rejection&quot;);
+    }
+    static int race(BooleanSupplier action) throws Exception {
+        var start=new CountDownLatch(1);
+        var pool=Executors.newFixedThreadPool(8);
+        try {
+            var results=new ArrayList&lt;Future&lt;Boolean&gt;&gt;();
+            for (int i=0;i&lt;32;i++) results.add(pool.submit(()-&gt;{
+                start.await();
+                try { return action.getAsBoolean(); }
+                catch (IllegalArgumentException conflict) { return false; }
+            }));
+            start.countDown();
+            int successes=0;
+            for (var f:results) if (f.get(5,TimeUnit.SECONDS)) successes++;
+            return successes;
+        } finally { pool.shutdownNow(); }
+    }
+    static void testParking() throws Exception {
+        var p=new Parking(1,50);
+        check(p.enter(&quot;A&quot;,0).bay()==0);
+        rejects(()-&gt;p.enter(&quot;B&quot;,10));
+        check(p.exit(&quot;A&quot;,61)==100);
+        check(race(()-&gt;p.enter(UUID.randomUUID().toString(),70)!=null)==1);
+    }
+    static void testElevator() {
+        var e=new Elevator(5);
+        e.request(2); e.request(2); e.request(0);
+        check(e.tick().equals(new Car(1,false)));
+        check(e.tick().equals(new Car(2,true)));
+        check(e.tick().equals(new Car(2,false)));
+        check(e.tick().floor()==1);
+        rejects(()-&gt;e.request(6));
+    }
+    static void testVending() {
+        var v=new Vending(Map.of(&quot;tea&quot;,new Slot(20,1)));
+        v.insert(10);
+        rejects(()-&gt;v.buy(&quot;tea&quot;));
+        v.insert(15);
+        check(v.buy(&quot;tea&quot;)==5);
+        v.insert(20);
+        rejects(()-&gt;v.buy(&quot;tea&quot;));
+        check(v.cancel()==20);
+    }
+    static void testATM() throws Exception {
+        var a=new ATM((u,t)-&gt;t.equals(&quot;ok&quot;),Map.of(&quot;a&quot;,300L),200);
+        rejects(()-&gt;a.withdraw(&quot;a&quot;,&quot;bad&quot;,100));
+        rejects(()-&gt;a.withdraw(&quot;a&quot;,&quot;ok&quot;,50));
+        check(race(()-&gt;a.withdraw(&quot;a&quot;,&quot;ok&quot;,100)&gt;=0)==2);
+        check(a.balance(&quot;a&quot;,&quot;ok&quot;)==100);
+    }
+    static void testLibrary() {
+        var l=new Library(Set.of(&quot;copy&quot;));
+        var d=LocalDate.of(2026,1,1);
+        check(l.borrow(&quot;copy&quot;,&quot;a&quot;,d).due().equals(d.plusDays(14)));
+        rejects(()-&gt;l.borrow(&quot;copy&quot;,&quot;b&quot;,d));
+        rejects(()-&gt;l.giveBack(&quot;copy&quot;,&quot;b&quot;,d));
+        check(l.giveBack(&quot;copy&quot;,&quot;a&quot;,d.plusDays(16))==2);
+    }
+    static void testHotel() throws Exception {
+        var h=new Hotel(Set.of(&quot;101&quot;));
+        var d=LocalDate.of(2026,1,1);
+        h.book(&quot;101&quot;,&quot;A&quot;,d,d.plusDays(2));
+        h.book(&quot;101&quot;,&quot;B&quot;,d.plusDays(2),d.plusDays(3));
+        rejects(()-&gt;h.book(&quot;101&quot;,&quot;C&quot;,d.minusDays(1),d.plusDays(4)));
+        rejects(()-&gt;h.cancel(&quot;101&quot;,&quot;B&quot;,d));
+        h.cancel(&quot;101&quot;,&quot;A&quot;,d);
+        check(race(()-&gt;{ h.book(&quot;101&quot;,&quot;C&quot;,d,d.plusDays(2)); return true; })==1);
+    }
+    static void testCinema() throws Exception {
+        long[] time={0};
+        var c=new Cinema(Set.of(&quot;A&quot;,&quot;B&quot;),()-&gt;time[0]);
+        var key=c.hold(&quot;p&quot;,Set.of(&quot;A&quot;));
+        rejects(()-&gt;c.hold(&quot;q&quot;,Set.of(&quot;A&quot;,&quot;B&quot;)));
+        time[0]=300;
+        rejects(()-&gt;c.confirm(key,&quot;p&quot;));
+        var next=c.hold(&quot;q&quot;,Set.of(&quot;A&quot;));
+        rejects(()-&gt;c.confirm(next,&quot;p&quot;));
+        check(c.confirm(next,&quot;q&quot;).contains(&quot;A&quot;));
+        rejects(()-&gt;c.hold(&quot;p&quot;,Set.of(&quot;A&quot;)));
+        check(race(()-&gt;c.hold(&quot;p&quot;,Set.of(&quot;B&quot;))!=null)==1);
+    }
+    static void testCart() {
+        var c=new Cart(Map.of(&quot;tea&quot;,15L,&quot;max&quot;,Long.MAX_VALUE));
+        c.set(&quot;tea&quot;,2);
+        check(c.checkout().total()==30 &amp;&amp; c.total()==0);
+        rejects(c::checkout);
+        c.set(&quot;max&quot;,2);
+        try { c.checkout(); throw new AssertionError(); }
+        catch (ArithmeticException expected) { checks++; }
+        c.set(&quot;max&quot;,1);
+        check(c.total()==Long.MAX_VALUE);
+    }
+    static void testGateway() throws Exception {
+        int[] calls={0};
+        var g=new Gateway((k,a)-&gt;{ calls[0]++; return Outcome.APPROVED; });
+        check(race(()-&gt;g.pay(&quot;order&quot;,500)==Outcome.APPROVED)==32);
+        check(calls[0]==1);
+        rejects(()-&gt;g.pay(&quot;order&quot;,501));
+        var slow=new Gateway((k,a)-&gt;{ throw new IllegalStateException(); });
+        check(slow.pay(&quot;x&quot;,5)==Outcome.UNKNOWN);
+        check(new Gateway((k,a)-&gt;Outcome.DECLINED).pay(&quot;x&quot;,5)==Outcome.DECLINED);
+    }
+    static void testNotifications() {
+        var received=new ArrayList&lt;String&gt;();
+        var n=new Notifications(Map.of(&quot;mail&quot;,(r,b)-&gt;received.add(r+b),
+            &quot;sms&quot;,(r,b)-&gt;{throw new IllegalStateException();}));
+        check(n.deliver(&quot;A&quot;,&quot;Hi&quot;).equals(Map.of(&quot;mail&quot;,true,&quot;sms&quot;,false)));
+        check(received.equals(List.of(&quot;AHi&quot;)));
+        rejects(()-&gt;n.deliver(&quot;&quot;,&quot;Hi&quot;));
+    }
+    static void testLogger() {
+        var events=new ArrayList&lt;Event&gt;();
+        var l=new Logger(Level.INFO,List.of(e-&gt;{throw new IllegalStateException();},events::add));
+        check(l.log(Level.DEBUG,&quot;skip&quot;)==0 &amp;&amp; events.isEmpty());
+        check(l.log(Level.INFO,&quot;start&quot;)==1);
+        check(events.equals(List.of(new Event(Level.INFO,&quot;start&quot;))));
+    }
+    static void testLimiter() throws Exception {
+        long[] time={0};
+        var l=new Limiter(2,10,()-&gt;time[0]);
+        check(race(()-&gt;l.allow(&quot;A&quot;))==2);
+        check(l.allow(&quot;B&quot;));
+        time[0]=9;
+        check(!l.allow(&quot;A&quot;));
+        time[0]=10;
+        check(l.allow(&quot;A&quot;));
+    }
+    public static void main(String[] args) throws Exception {
+        testParking(); testElevator(); testVending(); testATM();
+        testLibrary(); testHotel(); testCinema(); testCart();
+        testGateway(); testNotifications(); testLogger(); testLimiter();
+        System.out.println(&quot;12 suites passed, &quot;+checks+&quot; checks&quot;);
+    }
+}
+</pre></details>
+<script>
+function show(b,d){
+ const p=b.parentElement,rows=p.querySelectorAll('.step'),n=rows.length;
+ let i=Number(p.dataset.i??(d<0?n:0));
+ i=d===0?n:Math.max(0,Math.min(n,i+d));
+ rows.forEach((r,j)=>r.style.opacity=j>=i?0: j===i-1||d===0?1:.45);
+ p.querySelector('output').textContent=d===0?'All messages':i+' / '+n;
+ if(!d)delete p.dataset.i;else p.dataset.i=i;
+}
+</script></html>

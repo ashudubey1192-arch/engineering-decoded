@@ -1,0 +1,209 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>18.1 · JDBC interview workshop</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f4f5f1;color:#18333c;font:17px/1.58 system-ui;max-width:1190px;display:grid;grid-template-columns:270px minmax(0,1fr)}nav{position:sticky;top:0;height:100vh;overflow:auto;padding:34px 14px}a{color:#086b63}nav a{display:block;padding:6px;font-size:15px;text-decoration:none}nav a:hover,summary:hover{background:#ddf4ea}main{padding:20px;min-width:0}article,header,section{padding:clamp(18px,4vw,44px);background:white;border-radius:17px;margin:0 0 18px}header,pre{background:#112e3b;color:#e7fbf4}small{font:bold 13px monospace;letter-spacing:1px;color:#067367}header small{color:#89e7ce}h1,h2{line-height:1.1;margin:14px 0;letter-spacing:-.04em}h1{font-size:clamp(34px,5vw,59px)}h2{font-size:32px}h3{font-size:19px}pre{overflow:auto;font:14px/1.65 monospace;padding:18px;border-radius:10px}summary,button{cursor:pointer;font-weight:600}details{padding:11px 0;border-top:1px solid #dae6e1}button{background:#096c63;color:white;border:0;padding:10px 17px;border-radius:7px}label{display:block;font-size:15px}input{width:100%;accent-color:#087569}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid div{background:#eaf6f2;padding:12px;border-radius:8px}.grid b{display:block;font-size:23px}#flow{display:flex;gap:4px;margin:15px 0;flex-wrap:wrap}span{padding:6px;background:#edf1f3;border-radius:5px;font:14px monospace}.on{color:white;background:#067367}#note{min-height:82px}article:target{outline:2px solid teal}@media(max-width:800px){body{display:block}nav{height:auto;position:static;padding:14px}nav a{display:inline-block}main{padding:10px}}@media print{nav,button{display:none}body{display:block}pre{white-space:pre-wrap}details>*{display:block}article{break-before:page}}
+</style><nav><small>JAVA　 /　 18.1</small><a href="#lab">Workload simulator</a><a href="#t1">01　JDBC architecture</a><a href="#t2">02　JDBC drivers</a><a href="#t3">03　Connection</a><a href="#t4">04　Statement</a><a href="#t5">05　PreparedStatement</a><a href="#t6">06　CallableStatement</a><a href="#t7">07　ResultSet</a><a href="#t8">08　SQL injection prevention</a><a href="#t9">09　Batch processing</a><a href="#t10">10　Fetch size</a><a href="#t11">11　Connection pooling</a><a href="#t12">12　HikariCP</a><a href="#run">PostgreSQL lab</a><a href="#refs">Reference desk</a></nav><main>
+<header><small>JAVA INTERVIEW MASTERCLASS　 /　 18.01–18.12</small><h1>JDBC from request<br>to commit</h1><p>Trace a trade request, tune a batch and diagnose a pool timeout. Answer each question aloud before opening the explanation.</p><button id="toggle">Show all answers</button></header>
+<section id="lab"><small>01　 /　 FOLLOW ONE TRANSACTION</small><h2>Who owns the session?</h2>
+<div id="flow"></div><p id="note" aria-live="polite"></p>
+<button id="next">Next step</button> <button id="play">Play</button> <label><input style="width:auto" type=checkbox id="fail"> Simulate a constraint violation</label>
+<hr><small>02　 /　 CAPACITY EXERCISE</small><h2>Three sizes, three jobs</h2>
+<p>One job reads 3,300,000 rows and writes 160,000. Four replicas share an illustrative budget of 60 sessions. Each replica receives 200 leases per second at the target throughput.</p>
+<div class=grid>
+<label>Write batch · <output></output><input type=range min=100 max=2000 step=100 value=500></label>
+<label>Fetch window · <output></output><input type=range min=100 max=5000 step=100 value=1000></label>
+<label>Pool per replica · <output></output><input type=range min=1 max=40 value=12></label>
+<label>Mean hold (ms) · <output></output><input type=range min=10 max=300 step=10 value=40></label>
+<div>Batch submissions<b></b></div><div>Read windows<b></b></div><div>Fleet pool ceiling<b></b></div><div>Mean leases needed per replica<b></b></div></div>
+<p id="status" aria-live="polite"></p><p>Try 240 ms. Explain why reducing hold time can restore capacity. This model assumes full windows except the last and uses average occupancy. It does not forecast wire round trips, tail latency or optimal pool size.</p></section><article id="t1"><small>18.01 · P2</small><h2>JDBC architecture</h2><h3>A trade report needs one database session. Who owns it?</h3><p>The service chooses the transaction boundary. A DAO receives the same Connection for every operation in that transaction. A DataSource supplies the connection, a pool can wrap it, and the JDBC driver translates calls into PostgreSQL protocol messages. The server plans and executes SQL. The driver decodes rows for a mapper.</p><pre>try (Connection c = source.getConnection()) {
+    return findTrades(c, desk); // fully mapped
+}</pre><p>The application creates or receives a DataSource once. Each request borrows late and closes early. Map into immutable records before returning, unless the API explicitly transfers ownership of a stream.</p><details><summary>Q1456　Why prefer DataSource over DriverManager?</summary><p>It supports injection and centralized configuration. DriverManager is convenient for a standalone lab. A DataSource can also be unpooled.</p></details><details><summary>Q1457　Can two DAOs participate in one local transaction?</summary><p>Yes, supply the same connection with auto-commit disabled. Two independent borrows normally mean separate sessions and separate commits.</p></details></article><article id="t2"><small>18.02 · P1</small><h2>JDBC drivers</h2><h3>How does Java talk to PostgreSQL?</h3><p>Type 1 bridges JDBC to ODBC. Type 2 calls a native vendor library. Type 3 sends requests to middleware that talks to the database. Type 4 implements the database protocol in Java. pgJDBC is Type 4. Deploy its JAR at runtime, separate from the JDK’s java.sql interfaces.</p><pre>String url = &quot;jdbc:postgresql://localhost:5432/training&quot;;
+Driver d = DriverManager.getDriver(url);
+System.out.println(d.getClass().getName());</pre><p>Modern drivers advertise themselves via service providers. For “No suitable driver”, inspect the runtime classpath, service metadata in shaded JARs, class loader visibility and URL prefix before troubleshooting network latency.</p><details><summary>Q1458　Does getDriver test connectivity?</summary><p>It finds a registered driver accepting the URL. Opening a session separately tests connectivity and authentication.</p></details><details><summary>Q1459　When might Class.forName appear in old code?</summary><p>Legacy drivers required explicit loading to trigger registration. In a modern build inspect provider discovery first.</p></details></article><article id="t3"><small>18.03 · P1</small><h2>Connection</h2><h3>What happens if operation two fails?</h3><p>A connection carries session state including transaction mode and isolation. Fresh JDBC connections default to auto-commit. A pool can configure a different baseline. In auto-commit, a statement commits at completion, which for queries can depend on closing or consuming results. Disable it before starting a multi-step unit.</p><pre>c.setAutoCommit(false);
+try {
+    writeTrades(c); writeAudit(c); c.commit();
+} catch (SQLException | RuntimeException e) {
+    try { c.rollback(); } catch (SQLException r) { e.addSuppressed(r); }
+    throw e;
+}</pre><p>Own the transaction at one layer. Explicitly commit or roll back before close. Preserve the primary exception if rollback fails. Switching auto-commit back on during an active transaction can commit it. In a Spring-managed transaction let the manager own completion.</p><details><summary>Q1460　Can worker threads share one connection?</summary><p>Avoid concurrent use. They share transaction state and pgJDBC offers no general thread-safety guarantee. Bound concurrent workers and give each transaction its own lease.</p></details><details><summary>Q1461　Does rollback after a lost commit reply prove failure?</summary><p>No. The server may already have committed. Reconcile using a durable operation ID and a unique constraint before retrying.</p></details><details><summary>Q1462　What does a savepoint buy you?</summary><p>It marks a point inside the current transaction. Roll back to it after a recoverable error. Earlier writes remain uncommitted and still depend on the outer commit.</p></details></article><article id="t4"><small>18.04 · P1</small><h2>Statement</h2><h3>Which execute method should you use?</h3><p>Use executeQuery for one result set, executeUpdate for an update count or DDL, and execute when the first result type is unknown. A false return from execute can mean an update count or the end of results. SQL returning rows, including PostgreSQL INSERT RETURNING, can use executeQuery.</p><pre>try (Statement s = c.createStatement()) {
+    s.setQueryTimeout(5); // seconds
+    try (ResultSet r = s.executeQuery(&quot;SELECT 1&quot;)) {
+        if (r.next()) System.out.println(r.getInt(1));
+    }
+}</pre><p>Reserve plain Statement for fixed SQL. Re-executing it normally closes its current result. For multiple results, inspect getUpdateCount and advance with getMoreResults until the count is −1 and no result set remains.</p><details><summary>Q1463　Does zero from executeUpdate imply failure?</summary><p>No. DDL commonly returns zero. For an optimistic update, zero may signal a stale version or missing row. Enforce the business invariant.</p></details><details><summary>Q1464　What if an update exceeds the int range?</summary><p>Use executeLargeUpdate and long counts when supported. For batches consider executeLargeBatch.</p></details></article><article id="t5"><small>18.05 · P1</small><h2>PreparedStatement</h2><h3>Does prepareStatement guarantee a cached plan?</h3><p>The API separates a stable SQL template from typed values. pgJDBC can start with an unnamed statement and switch to a named server-prepared statement after repeated execution, governed by prepareThreshold. PostgreSQL can still choose custom or generic plans.</p><pre>try (var p = c.prepareStatement(&quot;UPDATE trade SET amount=? WHERE id=?&quot;)) {
+    p.setBigDecimal(1, amount); p.setLong(2, id);
+    if (p.executeUpdate() != 1) throw new SQLException(&quot;Missing trade&quot;);
+}</pre><p>Bind every index on each iteration. Old parameter values persist until replaced or cleared. Match SQL types to column types. For money use BigDecimal or an explicit integer unit. Reuse a statement within its owning connection.</p><details><summary>Q1465　Can you share a prepared statement across pool leases?</summary><p>No. Its lifecycle belongs to the connection and it holds mutable bindings. The driver may cache per physical connection.</p></details><details><summary>Q1466　How do you bind SQL NULL?</summary><p>Use setNull(index, Types.NUMERIC) or a typed setObject overload. For a nullable search remember that equality with NULL yields unknown.</p></details><details><summary>Q1467　Why might preparation hurt performance?</summary><p>A generic plan can be poor for skewed parameters. Compare representative parameter distributions and inspect plans before changing thresholds.</p></details></article><article id="t6"><small>18.06 · P1</small><h2>CallableStatement</h2><h3>How do Java bindings map to a database routine?</h3><p>CallableStatement extends PreparedStatement. Bind IN parameters, register OUT types before execution, and do both for INOUT. In the JDBC function escape below, position 1 holds the return value and the first input starts at 2.</p><pre>try (var f = c.prepareCall(&quot;{? = call upper(?)}&quot;)) {
+    f.registerOutParameter(1, Types.VARCHAR);
+    f.setString(2, &quot;fx&quot;); f.execute();
+    System.out.println(f.getString(1)); // FX
+}</pre><p>pgJDBC distinguishes functions from procedures. For a procedure without a return placeholder, configure escapeSyntaxCallMode=callIfNoReturn. A PostgreSQL procedure performing transaction control needs a compatible top-level CALL outside an explicit transaction. Query set-returning functions with SELECT.</p><details><summary>Q1468　Does execute returning false mean the function failed?</summary><p>No. The boolean describes the first result type. Read registered output values with getters. For portability process any result sets and counts first.</p></details><details><summary>Q1469　When is a routine worth it?</summary><p>It can consolidate several data-local operations into one call. Weigh the reduction in network trips against deployment, test, permission and portability costs.</p></details></article><article id="t7"><small>18.07 · P1</small><h2>ResultSet</h2><h3>How do you distinguish a missing amount from zero?</h3><p>The cursor starts before the first row. Call next to advance. JDBC column indexes start at one. A primitive getter such as getLong returns zero for SQL NULL. Call wasNull immediately or request a supported boxed mapping.</p><pre>try (var rs = p.executeQuery()) {
+    while (rs.next()) {
+        long raw = rs.getLong(&quot;amount&quot;);
+        Long amount = rs.wasNull() ? null : raw;
+        consume(amount);
+    }
+}</pre><p>Forward-only and read-only are common defaults. Scrollable results may buffer rows. Holdability determines whether a cursor survives commit where supported. Use explicit column aliases on joins. Close the result, then the statement, then the lease.</p><details><summary>Q1470　Why did the outer loop stop during a nested lookup?</summary><p>Reusing the outer Statement closed its result. Prefer a join or batched lookup to avoid N+1 queries. A separate statement also has its own result lifecycle.</p></details><details><summary>Q1471　Can a DAO return a ResultSet from try-with-resources?</summary><p>The resources close on return. Map records inside the scope or provide a callback that consumes each row before close.</p></details></article><article id="t8"><small>18.08 · P0</small><h2>SQL injection prevention</h2><h3>Which parts of a dynamic report may the caller control?</h3><p>Keep the SQL grammar under application control. Bind values, including tenant IDs, dates and search terms. Resolve identifiers, directions and operators from an allow-list of fixed fragments. Derive the tenant from authorized context. Parameterization alone does not enforce access control.</p><pre>String order = switch (sortKey) {
+    case &quot;date&quot; -&gt; &quot;trade_date DESC, id&quot;;
+    case &quot;amount&quot; -&gt; &quot;amount ASC, id&quot;;
+    default -&gt; throw new IllegalArgumentException(&quot;Unsupported sort&quot;);
+};
+String sql = &quot;SELECT id FROM trade WHERE tenant_id=? AND desk=? ORDER BY &quot; + order;
+try (var p = c.prepareStatement(sql)) {
+    p.setLong(1, authorizedTenant); p.setString(2, desk);
+    try (var rs = p.executeQuery()) { while (rs.next()) consume(rs.getLong(1)); }
+}</pre><p>For an IN list generate one placeholder per value and bind each, or use a typed PostgreSQL array with ANY. Decide empty-list semantics explicitly. With LIKE, handle wildcard semantics separately if the product requires literal matches. Apply least privilege to the database role.</p><details><summary>Q1472　Why does ORDER BY ? fail to choose a column?</summary><p>A parameter represents a value expression. The database may sort by a constant or reject it. Map a UI key to a fixed SQL fragment.</p></details><details><summary>Q1473　Is a stored procedure automatically safe?</summary><p>No. Dynamic SQL constructed inside the routine can still mix input with syntax. Parameterize internal queries and restrict routine privileges.</p></details><details><summary>Q1474　What would you test in code review?</summary><p>Check names containing apostrophes, unknown sort keys, empty filters, authorized tenant isolation and literal wildcard requirements. Confirm all variable data uses setters.</p></details></article><article id="t9"><small>18.09 · P1</small><h2>Batch processing</h2><h3>How would you write 160,000 trades?</h3><p>Bind one row and addBatch to queue its values. executeBatch submits pending commands. With a batch of 500, 160,000 rows need 320 submissions. Protocol messages and round trips depend on the driver. Pick commit boundaries independently according to recovery requirements.</p><pre>int pending = 0;
+for (Trade t : trades) {
+    p.setLong(1, t.id()); p.addBatch();
+    if (++pending == 500) { verifyCounts(p.executeBatch(), pending); pending = 0; }
+}
+if (pending &gt; 0) verifyCounts(p.executeBatch(), pending);</pre><p>Inspect the counts. Nonnegative means affected rows, SUCCESS_NO_INFO means success with unknown count, EXECUTE_FAILED marks a failed command if execution continued. BatchUpdateException may expose only a prefix. Roll back the affected transaction and record safe identifiers for diagnosis. The lab tests a final partial batch.</p><details><summary>Q1475　Do 320 successful batches guarantee durability?</summary><p>Only committed work is durable under the database’s configured guarantees. A single transaction can still roll back all 320 submissions.</p></details><details><summary>Q1476　How do you restart after chunk 17 fails?</summary><p>Commit each chunk and its checkpoint together. Resume from the last committed key with stable input ordering and idempotent writes. Earlier chunks remain visible.</p></details><details><summary>Q1477　When would you benchmark COPY?</summary><p>For large PostgreSQL loads, compare COPY into staging followed by validation and set-based merge. Measure logging, index costs, bad-row handling and end-to-end throughput.</p></details></article><article id="t10"><small>18.10 · P1</small><h2>Fetch size</h2><h3>Why did a report still run out of heap?</h3><p>JDBC fetch size is a hint about retrieval windows. In pgJDBC cursor mode use a positive size, auto-commit off, a forward-only result and one SQL statement under a compatible protocol mode. Otherwise the driver can fetch everything. Zero restores the usual all-rows behavior in pgJDBC.</p><pre>// Inside the transaction owned by the caller
+try (var p = c.prepareStatement(&quot;SELECT id FROM trade ORDER BY id&quot;,
+        ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+    p.setFetchSize(1000);
+    try (var r = p.executeQuery()) { while (r.next()) sink.accept(r.getLong(1)); }
+}</pre><p>Consume rows incrementally. A list retaining every object defeats bounded fetching. Keep the transaction open while reading and close it promptly afterward. A slow consumer can monopolize a connection and prolong a snapshot. Consider keyset pages with explicit consistency rules for resumable exports.</p><details><summary>Q1478　Does fetch size 1,000 cap the report at 1,000 rows?</summary><p>No. SQL LIMIT bounds returned rows. Fetch size influences delivery. A 3.3 million row scan has 3,300 full windows at that size in the idealized model.</p></details><details><summary>Q1479　What happens if you double the window?</summary><p>Potentially fewer fetch requests with more buffered bytes. Measure row width, time to first row, throughput, heap and connection hold time.</p></details><details><summary>Q1480　Does a cursor eliminate server-side sorting?</summary><p>No. ORDER BY may require a sort before the first row. Inspect the execution plan and useful indexes.</p></details></article><article id="t11"><small>18.11 · P1</small><h2>Connection pooling</h2><h3>Four app instances each allow 20 connections. Is that safe?</h3><p>That permits 80 concurrent physical connections across those pools. Include extra replicas during deploys, batch pools, other services and administrative reserves. Budget against database capacity and measured concurrency. Pooling amortizes connection setup and limits database work.</p><pre>try (Connection c = dataSource.getConnection()) {
+    return loadReport(c);
+} // logical close normally returns the session to the pool</pre><p>At 200 successful leases per second and 40 ms average hold time, mean occupancy is 8 by Little’s law. Add a 200 ms remote call inside every lease and it rises to 48 at the same throughput. Release before unrelated I/O where correctness allows. Average demand alone cannot predict tail wait.</p><details><summary>Q1481　What does a queue with low database CPU suggest?</summary><p>Check lock waits, remote work during leases, leaked connections and worker starvation. Correlate acquisition delay, hold time and database session state.</p></details><details><summary>Q1482　Will virtual threads remove the pool bottleneck?</summary><p>They make waiting cheaper for the JVM. The database still has finite capacity. Bound concurrency and admission time for batch and online work separately.</p></details></article><article id="t12"><small>18.12 · P1</small><h2>HikariCP</h2><h3>Which timeout fired?</h3><p>maximumPoolSize caps active plus idle physical connections. connectionTimeout bounds the wait to borrow in milliseconds. validationTimeout bounds validation and should be lower. JDBC setQueryTimeout uses seconds for statement execution. Track acquisition and execution separately.</p><pre>HikariConfig cfg = new HikariConfig();
+cfg.setJdbcUrl(url); cfg.setUsername(user); cfg.setPassword(secret);
+cfg.setMaximumPoolSize(12); // example per replica
+cfg.setConnectionTimeout(1500); cfg.setValidationTimeout(750);
+// Create once at startup and close at application shutdown.
+HikariDataSource pool = new HikariDataSource(cfg);</pre><p>idleTimeout can shrink idle capacity when minimumIdle is below the maximum. maxLifetime retires aging connections after return. Set it below infrastructure lifetime limits. keepaliveTime probes idle connections and must be shorter than maxLifetime. leakDetectionThreshold reports long leases and does not reclaim them.</p><details><summary>Q1483　How do you diagnose an acquisition timeout?</summary><p>Graph active, idle, total, waiting, creation errors and lease duration. If active is at the maximum inspect long holders. If total stays below maximum investigate creation or validation failures.</p></details><details><summary>Q1484　Why might a leak warning be a false positive?</summary><p>A legitimate report can exceed the threshold. Match the borrow stack with eventual return and query or lock duration before classifying it.</p></details><details><summary>Q1485　Should you set a test query and add a pool statement cache?</summary><p>For JDBC 4 compliant drivers prefer isValid. HikariCP leaves prepared-statement caching to drivers. Assess cache memory across physical sessions.</p></details></article>
+<section id="run"><small>HANDS-ON　 /　 JAVA 21</small><h2>Run the trade import</h2><p>Topic snippets use surrounding application variables. The complete program below uses standard JDBC with DriverManager. The HikariCP snippet separately requires com.zaxxer.hikari.HikariConfig and HikariDataSource from HikariCP.</p>
+<p>Save JdbcLab.java and run the first command from its folder. For integration use a disposable PostgreSQL training database with temporary table permission. Put the pgJDBC JAR in that folder as postgresql.jar. Supply JDBC_URL, DB_USER and DB_PASSWORD through the environment. Use the default function escape mode and a URL such as jdbc:postgresql://localhost:5432/training.</p>
+<pre>java JdbcLab.java
+java --class-path postgresql.jar JdbcLab.java db</pre>
+<p>Predict five submissions for the initial inserts (250 × 4 + 3). The deliberate duplicate tests rollback to a savepoint. The even IDs sum to 2,515,020 amount units and the odd IDs to 2,520,040. Commit drops the temporary table. Expect “PostgreSQL checks passed” after both totals and the uppercase function succeed.</p>
+<details><summary>Complete Java source</summary><pre>import java.sql.*;
+import java.util.*;
+
+// Java 21, PostgreSQL. Only temporary data in one session.
+// Run without arguments for offline checks. Pass &quot;db&quot; for integration checks.
+public class JdbcLab {
+    static String sort(String key) {
+        return switch (key) {
+            case &quot;id&quot; -&gt; &quot;id&quot;;
+            case &quot;amount&quot; -&gt; &quot;amount, id&quot;;
+            default -&gt; throw new IllegalArgumentException(&quot;Unknown sort&quot;);
+        };
+    }
+    static void check(boolean ok, String message) {
+        if (!ok) throw new IllegalStateException(message);
+    }
+    static void verifyCounts(int[] counts, int expected) {
+        check(counts.length == expected, &quot;Incomplete batch&quot;);
+        for (int n : counts)
+            check(n == 1 || n == Statement.SUCCESS_NO_INFO, &quot;Unexpected insert count &quot; + n);
+    }
+    static void insert(Connection c, int rows, int batch) throws SQLException {
+        if (batch &lt;= 0 || rows &lt; 0) throw new IllegalArgumentException();
+        try (var p = c.prepareStatement(
+                &quot;INSERT INTO pg_temp.lab_trade(id,desk,amount) VALUES (?,?,?)&quot;)) {
+            int pending = 0;
+            for (int i = 1; i &lt;= rows; i++) {
+                p.setInt(1,i);
+                p.setString(2,i % 2 == 0 ? &quot;FX&quot; : &quot;O&#x27;Brien&quot;);
+                p.setLong(3,10L*i);
+                p.addBatch();
+                if (++pending == batch || i == rows) {
+                    verifyCounts(p.executeBatch(), pending);
+                    p.clearBatch();
+                    pending = 0;
+                }
+            }
+        }
+    }
+    static long scan(Connection c, String desk, String key) throws SQLException {
+        String sql = &quot;SELECT amount FROM pg_temp.lab_trade WHERE desk=? ORDER BY &quot; + sort(key);
+        try (var p = c.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+            p.setFetchSize(64);
+            p.setString(1,desk);
+            long total = 0;
+            try (var rs = p.executeQuery()) {
+                while (rs.next()) total = Math.addExact(total, rs.getLong(&quot;amount&quot;));
+            }
+            return total;
+        }
+    }
+    static void run(Connection c) throws SQLException {
+        // Requires a fresh, exclusively owned connection.
+        c.setAutoCommit(false);
+        try {
+            try (var s = c.createStatement()) {
+                s.executeUpdate(&quot;CREATE TEMP TABLE lab_trade(id int PRIMARY KEY, desk text NOT NULL, amount bigint NOT NULL) ON COMMIT DROP&quot;);
+            }
+            insert(c,1003,250);
+            Savepoint checkpoint = c.setSavepoint();
+            try {
+                insert(c,1,1);
+                throw new IllegalStateException(&quot;Expected a duplicate&quot;);
+            } catch (SQLException duplicate) {
+                if (!&quot;23505&quot;.equals(duplicate.getSQLState())) throw duplicate;
+                c.rollback(checkpoint);
+            }
+            c.releaseSavepoint(checkpoint);
+            check(scan(c,&quot;FX&quot;,&quot;amount&quot;) == 501L*502*10, &quot;Even sum&quot;);
+            check(scan(c,&quot;O&#x27;Brien&quot;,&quot;id&quot;) == 502L*502*10, &quot;Odd sum&quot;);
+            try (var call = c.prepareCall(&quot;{? = call upper(?)}&quot;)) {
+                call.registerOutParameter(1, Types.VARCHAR);
+                call.setString(2,&quot;fx&quot;);
+                call.execute();
+                check(&quot;FX&quot;.equals(call.getString(1)), &quot;Function&quot;);
+            }
+            c.commit();
+        } catch (SQLException | RuntimeException | Error failure) {
+            try { c.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+            throw failure;
+        }
+    }
+    static String env(String name) {
+        return Objects.requireNonNull(System.getenv(name), &quot;Set &quot; + name);
+    }
+    public static void main(String[] args) throws SQLException {
+        check(sort(&quot;amount&quot;).equals(&quot;amount, id&quot;), &quot;Sort&quot;);
+        try { sort(&quot;other&quot;); throw new AssertionError(); }
+        catch (IllegalArgumentException expected) {}
+        verifyCounts(new int[]{1,Statement.SUCCESS_NO_INFO},2);
+        for (int[] bad : new int[][]{{0},{Statement.EXECUTE_FAILED},{}}) {
+            try { verifyCounts(bad,1); throw new AssertionError(); }
+            catch (IllegalStateException expected) {}
+        }
+        System.out.println(&quot;Offline checks passed&quot;);
+        if (args.length == 0) return;
+        if (!Arrays.equals(args,new String[]{&quot;db&quot;})) throw new IllegalArgumentException(&quot;Use db&quot;);
+        try (Connection c = DriverManager.getConnection(env(&quot;JDBC_URL&quot;),env(&quot;DB_USER&quot;),env(&quot;DB_PASSWORD&quot;))) {
+            run(c);
+        }
+        System.out.println(&quot;PostgreSQL checks passed&quot;);
+    }
+}
+</pre></details></section>
+<section id="refs"><h2>Reference desk</h2>
+<a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/package-summary.html">Java 21 JDBC contracts</a> ·
+<a href="https://jdbc.postgresql.org/documentation/query/">pgJDBC cursor requirements</a> ·
+<a href="https://jdbc.postgresql.org/documentation/server-prepare/">Server preparation</a> ·
+<a href="https://jdbc.postgresql.org/documentation/callproc/">Routine calls</a> ·
+<a href="https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html">OWASP parameterization</a> ·
+<a href="https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby">HikariCP configuration</a> ·
+<a href="https://jdbc.postgresql.org/download/">pgJDBC downloads</a></section></main>
+<script>
+const el=id=>document.getElementById(id), inputs=[...document.querySelectorAll('input[type=range]')];
+function calc(){
+let [batch,fetch,pool,ms]=inputs.map(x=>{x.previousElementSibling.value=x.value;return +x.value});
+document.querySelectorAll('.grid b').forEach((x,i)=>x.textContent=[Math.ceil(160000/batch),Math.ceil(3300000/fetch),pool*4,ms/5][i].toLocaleString('en-US'));
+el('status').textContent=(pool*4>60?'Fleet budget exceeded. ':'Fleet fits the session budget. ')+(pool<=ms/5?'Mean demand reaches or exceeds the pool limit. Expect queuing at target load.':'There is spare capacity on average. Test bursts and lock waits.');
+}
+inputs.forEach(x=>x.oninput=calc);calc();
+let step=0,timer;
+function draw(){
+const bad=el('fail').checked;
+el('flow').innerHTML=['Borrow','Bind','Execute',bad?'Rollback':'Commit','Return'].map((s,i)=>'<span class="'+(i===step?'on':'')+'">'+(i+1)+' '+s+'</span>').join('');
+el('note').textContent=['The pool lends one session. Disable auto-commit for this unit of work.','Bind the desk and amount to a fixed insert template. The same lease owns the transaction.',bad?'A duplicate key causes an error. PostgreSQL rejects further work until recovery.':'The server accepts the insert. The update count confirms execution. The transaction is still open.',bad?'Roll back the transaction. Its earlier inserts are undone too.':'Commit makes the changes visible to subsequent eligible snapshots.', 'Close JDBC resources. The pool can lend the healthy session again.'][step];
+}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+el('next').onclick=()=>{stop();step=(step+1)%5;draw()};
+el('fail').onchange=()=>{stop();step=0;draw()};
+el('play').onclick=()=>{if(timer)return stop();if(step===4)step=0;draw();el('play').textContent='Pause';timer=setInterval(()=>{step++;draw();if(step===4)stop()},2200)};
+draw();
+el('toggle').onclick=()=>{let show=el('toggle').textContent.startsWith('Show');document.querySelectorAll('article details').forEach(x=>x.open=show);el('toggle').textContent=show?'Hide all answers':'Show all answers'};
+</script></html>

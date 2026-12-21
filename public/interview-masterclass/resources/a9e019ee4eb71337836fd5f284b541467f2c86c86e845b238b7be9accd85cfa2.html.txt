@@ -1,0 +1,140 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>16 · Java design patterns</title><style>
+body{margin:auto;max-width:1100px;background:#f5f5ee;color:#172f36;font:17px/1.55 system-ui;padding:4vw}h1,h2{font-family:Georgia;line-height:1.1;margin:16px 0}h1{font-size:clamp(38px,6vw,70px)}h2{font-size:34px}small,h3{color:#086b60;font:bold 13px system-ui;letter-spacing:1px;text-transform:uppercase}button,select,summary{cursor:pointer;font:inherit}button,select{border:1px solid #aac3bc;border-radius:8px;background:white;padding:9px;margin:4px 2px;max-width:100%}button:hover,button.active{background:#086b60;color:white}section{background:white;padding:3vw;border-radius:14px;margin-top:20px}pre{background:#142e37;color:#dcf7ea;padding:18px;overflow:auto;border-radius:10px;font:15px/1.6 monospace}ol{display:flex;flex-wrap:wrap;gap:6px;padding:0;list-style:none;counter-reset:i}li{flex:1 1 130px;background:#eff4f1;padding:14px;border-radius:8px;transition:.25s}li:before{counter-increment:i;content:counter(i);display:block;font-weight:bold}li.on{background:#ffdc8c}summary{font-weight:bold}details{margin:14px 0}nav{margin-top:24px}.quiz .answer,.quiz select,.quiz .move{display:none}@media print{section[hidden],.quiz .answer,details>*{display:block}nav,button{display:none}section{break-before:page}pre{white-space:pre-wrap;color:black}}
+</style><small>Java interview masterclass / 16</small><h1>Design patterns</h1>5 creational · 7 structural · 11 behavioral<p>Read the scenario. Name what changes, explain who makes the decision, then defend the simplest design that fits.</p>
+<details><summary>How to run the Java examples</summary>Use Java 17 or later. These are independent class-body fragments. Put one inside class Demo { … } after importing java.util.*, java.util.function.*, java.util.concurrent.*, java.util.concurrent.atomic.* and java.math.*. Add a main method to exercise it. Traces illustrate calls and outcomes, including hypothetical callers.</details>
+<nav><select aria-label="Choose pattern" onchange="show(+this.value)"><option value="0">16.01 · Creational · P1 · Singleton</option><option value="1">16.02 · Creational · P1 · Factory Method</option><option value="2">16.03 · Creational · P1 · Abstract Factory</option><option value="3">16.04 · Creational · P1 · Builder</option><option value="4">16.05 · Creational · P1 · Prototype</option><option value="5">16.06 · Structural · P1 · Adapter</option><option value="6">16.07 · Structural · P1 · Bridge</option><option value="7">16.08 · Structural · P1 · Composite</option><option value="8">16.09 · Structural · P1 · Decorator</option><option value="9">16.10 · Structural · P1 · Facade</option><option value="10">16.11 · Structural · P3 · Flyweight</option><option value="11">16.12 · Structural · P1 · Proxy</option><option value="12">16.13 · Behavioral · P1 · Chain of Responsibility</option><option value="13">16.14 · Behavioral · P1 · Command</option><option value="14">16.15 · Behavioral · P1 · Interpreter</option><option value="15">16.16 · Behavioral · P1 · Iterator</option><option value="16">16.17 · Behavioral · P1 · Mediator</option><option value="17">16.18 · Behavioral · P3 · Memento</option><option value="18">16.19 · Behavioral · P1 · Observer</option><option value="19">16.20 · Behavioral · P1 · State</option><option value="20">16.21 · Behavioral · P1 · Strategy</option><option value="21">16.22 · Behavioral · P1 · Template Method</option><option value="22">16.23 · Behavioral · P1 · Visitor</option></select><button class=move onclick="show(i-1)">←</button><button class=move onclick="show(i+1)">→</button><button onclick="quiz()">Random scenario</button><button id=reveal hidden onclick="show(i)">Reveal answer</button></nav><section hidden><small class=answer>16.01 · Creational · P1</small><h2 class=answer>Singleton</h2><p><b>Four service instances each need a local sequence. What scope can Java guarantee?</b></p><div class=answer>Expose one instance per defining class loader. Enum initialization safely publishes the instance. AtomicLong protects subsequent increments independently.<h3>Java 17</h3><pre>enum Sequence {
+  INSTANCE;
+  private final AtomicLong n = new AtomicLong();
+  long next() { return n.incrementAndGet(); }
+}</pre><h3>Call trace</h3><ol><li>First access initializes enum</li><li>Caller A receives 1</li><li>Caller B receives 2</li><li>Another JVM can also issue 1</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>How would you guarantee global IDs?</summary><p>Use a database sequence or a coordinated ID service. For replaceable local services prefer constructor injection. A Spring singleton is scoped to a bean definition in a container. A lazy holder also uses class initialization. Double-checked locking requires volatile for safe publication.</p></details></div></section><section hidden><small class=answer>16.02 · Creational · P1</small><h2 class=answer>Factory Method</h2><p><b>Every export validates and formats a trade. Subclasses choose the formatter.</b></p><div class=answer>Put an overridable creation hook inside a stable workflow. The creator depends on a product interface. A concrete creator supplies the product.<h3>Java 17</h3><pre>interface Writer { String format(long id); }
+abstract class Export {
+  abstract Writer create();
+  final String run(long id) {
+    if (id &lt;= 0) throw new IllegalArgumentException();
+    return create().format(id);
+  }
+}
+class CsvExport extends Export {
+  Writer create() { return id -&gt; &quot;T,&quot; + id; }
+}</pre><h3>Call trace</h3><ol><li>CsvExport.run(7)</li><li>Validate 7</li><li>Override supplies CSV writer</li><li>Return T,7</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Is a static of() method enough?</summary><p>A static factory can select implementations but cannot be overridden polymorphically. Choose this hook when subclasses already specialize a workflow. Inject a Supplier when creation is the only variation. Test that invalid input never invokes the hook.</p></details></div></section><section hidden><small class=answer>16.03 · Creational · P1</small><h2 class=answer>Abstract Factory</h2><p><b>Each exchange requires a matching encoder and acknowledgement reader.</b></p><div class=answer>Inject one family provider. Its methods supply related products. The client selects a family once at startup and uses both roles through interfaces.<h3>Java 17</h3><pre>interface CodecKit {
+  LongFunction&lt;String&gt; encoder();
+  Predicate&lt;String&gt; ack();
+}
+class VenueA implements CodecKit {
+  public LongFunction&lt;String&gt; encoder(){ return n -&gt; &quot;A/&quot;+n; }
+  public Predicate&lt;String&gt; ack(){ return &quot;A/OK&quot;::equals; }
+}
+class VenueB implements CodecKit {
+  public LongFunction&lt;String&gt; encoder(){ return n -&gt; &quot;B:&quot;+n; }
+  public Predicate&lt;String&gt; ack(){ return &quot;B:OK&quot;::equals; }
+}</pre><h3>Call trace</h3><ol><li>Select VenueA</li><li>Encode 7 as A/7</li><li>Reject B:OK</li><li>Accept A/OK</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Does the interface enforce compatibility?</summary><p>An implementation can still return the wrong reader. Contract-test every family against positive and cross-venue fixtures. Adding a venue is local. Adding a product like a heartbeat touches every factory. For one product a function often suffices.</p></details></div></section><section hidden><small class=answer>16.04 · Creational · P1</small><h2 class=answer>Builder</h2><p><b>A report needs a desk, optional columns and a configurable row limit.</b></p><div class=answer>Accumulate choices in a short-lived builder. Publish a validated snapshot. Put invariants in the product constructor so direct callers also obey them.<h3>Java 17</h3><pre>record Report(String desk, int limit, List&lt;String&gt; cols) {
+  Report {
+    if (desk.isBlank() || limit &lt; 1) throw new IllegalArgumentException();
+    cols = List.copyOf(cols);
+  }
+  static class Builder {
+    final String desk; int limit = 100;
+    final List&lt;String&gt; cols = new ArrayList&lt;&gt;();
+    Builder(String d){ desk = d; }
+    Builder limit(int n){ limit=n; return this; }
+    Builder add(String s){ cols.add(s); return this; }
+    Report build(){ return new Report(desk,limit,cols); }
+  }
+}</pre><h3>Call trace</h3><ol><li>new Report.Builder(&quot;FX&quot;)</li><li>add(&quot;id&quot;)</li><li>build() freezes [id] with limit 100</li><li>add(&quot;price&quot;) leaves first report unchanged</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>How does this relate to the original GoF Builder?</summary><p>A GoF director runs a construction sequence against a builder interface so different builders can produce different representations. This Java fluent variant builds one representation. Keep it thread-confined. Prefer a constructor for a few obvious arguments.</p></details></div></section><section hidden><small class=answer>16.05 · Creational · P1</small><h2 class=answer>Prototype</h2><p><b>A desk wants to edit a standard rule set without changing the template.</b></p><div class=answer>Ask an existing object to copy itself polymorphically. Decide which values are shared, duplicated or regenerated. Preserve the runtime type.<h3>Java 17</h3><pre>interface Template { Template copy(); }
+record Rules(List&lt;String&gt; tags) implements Template {
+  public Rules copy(){
+    return new Rules(new ArrayList&lt;&gt;(tags));
+  }
+}</pre><h3>Call trace</h3><ol><li>Original tags [FX]</li><li>copy allocates another list</li><li>Add EU to copy</li><li>Original stays [FX]</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Would a shallow copy work?</summary><p>Sharing the mutable list leaks edits. Copying its structure suffices for immutable strings. Mutable elements need their own policy. For cycles use an identity map and register a shell before descending. Regenerate persistent IDs and avoid copying open connections.</p></details></div></section><section hidden><small class=answer>16.06 · Structural · P1</small><h2 class=answer>Adapter</h2><p><b>A legacy feed returns integer paise while the client expects decimal rupees.</b></p><div class=answer>Translate the old contract at the boundary. Keep units explicit and preserve error semantics.<h3>Java 17</h3><pre>interface Price { BigDecimal rupees(); }
+record LegacyAdapter(LongSupplier paise) implements Price {
+  public BigDecimal rupees(){ return BigDecimal.valueOf(paise.getAsLong(),2); }
+}</pre><h3>Call trace</h3><ol><li>Read 12345 paise</li><li>Apply decimal scale 2</li><li>Return 123.45 rupees</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>What if the feed returns a missing-value sentinel?</summary><p>Check the sentinel before conversion. Represent absence explicitly or throw a domain exception. A decorator would retain the same contract.</p></details></div></section><section hidden><small class=answer>16.07 · Structural · P1</small><h2 class=answer>Bridge</h2><p><b>Summary and detailed reports must each support file and console output.</b></p><div class=answer>Separate the report hierarchy from the output implementation. Each report holds an independently replaceable sink.<h3>Java 17</h3><pre>abstract class View {
+  final Consumer&lt;String&gt; sink;
+  View(Consumer&lt;String&gt; s){ sink=s; }
+  abstract void show(long id);
+}
+class Summary extends View {
+  Summary(Consumer&lt;String&gt; s){ super(s); }
+  void show(long id){ sink.accept(&quot;#&quot;+id); }
+}</pre><h3>Call trace</h3><ol><li>Choose Summary</li><li>Inject console sink</li><li>show(7) emits #7</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Why avoid one subclass per combination?</summary><p>With m views and n sinks composition needs roughly m+n implementations. With one fixed view a callback may be enough.</p></details></div></section><section hidden><small class=answer>16.08 · Structural · P1</small><h2 class=answer>Composite</h2><p><b>Calculate exposure for either a position or a nested portfolio.</b></p><div class=answer>Give leaves and groups the same operation. Groups recursively combine results.<h3>Java 17</h3><pre>interface Holding { long units(); }
+record Lot(long units) implements Holding {}
+record Book(List&lt;Holding&gt; items) implements Holding {
+  public long units(){ return items.stream().mapToLong(Holding::units).sum(); }
+}</pre><h3>Call trace</h3><ol><li>Book visits Lot(3)</li><li>Nested book returns 5</li><li>Parent returns 8</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>What if a lot is reachable twice?</summary><p>Define ownership. The example counts each path. Use identity tracking for unique holdings and reject cycles. Tree traversal takes O(n) time and O(height) call depth.</p></details></div></section><section hidden><small class=answer>16.09 · Structural · P1</small><h2 class=answer>Decorator</h2><p><b>Measure a pricing call while preserving its interface.</b></p><div class=answer>Wrap a component and delegate through the same contract. Each layer adds one responsibility.<h3>Java 17</h3><pre>LongSupplier measured(LongSupplier source, LongConsumer timing){
+  return () -&gt; {
+    long t=System.nanoTime();
+    try { return source.getAsLong(); }
+    finally { timing.accept(System.nanoTime()-t); }
+  };
+}</pre><h3>Call trace</h3><ol><li>Start timer</li><li>Call source</li><li>Record duration even on failure</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Where should timing sit relative to retry?</summary><p>Outside measures end-to-end latency. Inside measures each attempt. Keep telemetry failures from masking business exceptions.</p></details></div></section><section hidden><small class=answer>16.10 · Structural · P1</small><h2 class=answer>Facade</h2><p><b>Controllers repeat the same load, format and send sequence.</b></p><div class=answer>Expose one use-case operation that coordinates subsystem APIs. Keep business rules in their owning services.<h3>Java 17</h3><pre>record Delivery(LongFunction&lt;String&gt; load, UnaryOperator&lt;String&gt; format, Consumer&lt;String&gt; send){
+  void deliver(long id){ send.accept(format.apply(load.apply(id))); }
+}</pre><h3>Call trace</h3><ol><li>Load trade 7</li><li>Format record</li><li>Send report</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Does this make delivery atomic?</summary><p>No. If sending succeeds and the response is lost, a retry may duplicate delivery. Use an idempotency key and persist delivery intent when required.</p></details></div></section><section hidden><small class=answer>16.11 · Structural · P3</small><h2 class=answer>Flyweight</h2><p><b>Millions of trades repeat a small set of currency definitions.</b></p><div class=answer>Share immutable intrinsic metadata. Keep quantity and trade identity outside the shared object.<h3>Java 17</h3><pre>record CurrencyInfo(String code) {}
+final Map&lt;String,CurrencyInfo&gt; pool = new ConcurrentHashMap&lt;&gt;();
+CurrencyInfo currency(String code){
+  return pool.computeIfAbsent(code,CurrencyInfo::new);
+}</pre><h3>Call trace</h3><ol><li>USD miss allocates metadata</li><li>Second USD reuses it</li><li>Trade quantities remain separate</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>When can pooling waste memory?</summary><p>High-cardinality keys retain entries and add map overhead. Bound the key space and measure retained heap before introducing the pool.</p></details></div></section><section hidden><small class=answer>16.12 · Structural · P1</small><h2 class=answer>Proxy</h2><p><b>A costly lookup must run only when the caller has access.</b></p><div class=answer>Stand in for the subject and control access through the same interface.<h3>Java 17</h3><pre>LongSupplier guarded(BooleanSupplier allowed, LongSupplier target){
+  return () -&gt; {
+    if (!allowed.getAsBoolean()) throw new SecurityException();
+    return target.getAsLong();
+  };
+}</pre><h3>Call trace</h3><ol><li>Call proxy</li><li>Check permission</li><li>Deny before invoking target</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>How does this differ from Decorator?</summary><p>Intent distinguishes them. A proxy controls access or lifecycle. A decorator adds behavior. Direct access to the target bypasses this guard.</p></details></div></section><section hidden><small class=answer>16.13 · Behavioral · P1</small><h2 class=answer>Chain of Responsibility</h2><p><b>Route a rejected trade to the first desk that accepts responsibility.</b></p><div class=answer>Try handlers in priority order. Each may handle or pass. Make the no-match outcome explicit.<h3>Java 17</h3><pre>String route(long id, List&lt;LongFunction&lt;Optional&lt;String&gt;&gt;&gt; handlers){
+  for (var h : handlers) {
+    var result=h.apply(id);
+    if (result.isPresent()) return result.get();
+  }
+  throw new IllegalStateException(&quot;Unrouted&quot;);
+}</pre><h3>Call trace</h3><ol><li>Desk A declines</li><li>Desk B accepts</li><li>Desk C never runs</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Can all handlers run?</summary><p>A processing pipeline may invoke every stage. Here first match wins. Test overlapping predicates, order and the empty chain.</p></details></div></section><section hidden><small class=answer>16.14 · Behavioral · P1</small><h2 class=answer>Command</h2><p><b>Queue a cancellation request for later execution.</b></p><div class=answer>Encapsulate the request and its arguments as an object. The invoker decides when to execute it.<h3>Java 17</h3><pre>record Cancel(long id, LongConsumer receiver) implements Runnable {
+  public void run(){ receiver.accept(id); }
+}</pre><h3>Call trace</h3><ol><li>Create Cancel(7,service)</li><li>Queue stores request</li><li>Worker invokes run()</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Can this survive a restart?</summary><p>A live receiver reference is process-local. Persist a command type, payload and idempotency key, then resolve the receiver in the worker.</p></details></div></section><section hidden><small class=answer>16.15 · Behavioral · P1</small><h2 class=answer>Interpreter</h2><p><b>Users combine simple quantity rules into a small language.</b></p><div class=answer>Represent grammar productions as expression objects. Evaluate a tree against a context.<h3>Java 17</h3><pre>interface Expr { boolean test(int q); }
+record Above(int n) implements Expr {
+  public boolean test(int q){ return q&gt;n; }
+}
+record And(Expr a, Expr b) implements Expr {
+  public boolean test(int q){ return a.test(q) &amp;&amp; b.test(q); }
+}</pre><h3>Call trace</h3><ol><li>And(Above(5),Above(8)) receives 7</li><li>First true</li><li>Second false yields false</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Where is parsing handled?</summary><p>A parser builds this tree separately. Bound depth and expression size. A large evolving grammar may justify a parser generator.</p></details></div></section><section hidden><small class=answer>16.16 · Behavioral · P1</small><h2 class=answer>Iterator</h2><p><b>Read a batch without exposing its backing collection.</b></p><div class=answer>Move traversal state into a cursor. Each iterator gets independent progress.<h3>Java 17</h3><pre>record Batch(List&lt;Long&gt; ids) implements Iterable&lt;Long&gt; {
+  Batch { ids=List.copyOf(ids); }
+  public Iterator&lt;Long&gt; iterator(){ return ids.iterator(); }
+}</pre><h3>Call trace</h3><ol><li>Create cursors A and B</li><li>A consumes 7 then 9</li><li>B still starts at 7</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>What about a database cursor?</summary><p>Define resource ownership and close on early exit. Iterable alone has no close contract. Offer an AutoCloseable cursor or scoped callback.</p></details></div></section><section hidden><small class=answer>16.17 · Behavioral · P1</small><h2 class=answer>Mediator</h2><p><b>A selection change must update a chart and a details panel.</b></p><div class=answer>Route interactions through a coordinator so peers need no direct references to each other.<h3>Java 17</h3><pre>record Screen(LongConsumer chart, LongConsumer details){
+  void selected(long id){ chart.accept(id); details.accept(id); }
+}</pre><h3>Call trace</h3><ol><li>User selects 7</li><li>Screen updates chart</li><li>Screen updates details</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>How does this differ from Observer?</summary><p>The mediator owns interaction rules. Observer distributes notifications to subscribers. Split a growing mediator by workflow.</p></details></div></section><section hidden><small class=answer>16.18 · Behavioral · P3</small><h2 class=answer>Memento</h2><p><b>Undo an edit without exposing the editor’s internal storage.</b></p><div class=answer>Let the originator create and restore an opaque snapshot. A caretaker stores it.<h3>Java 17</h3><pre>class Editor {
+  private String text=&quot;&quot;;
+  interface Token {}
+  private record Snap(String value) implements Token {}
+  void edit(String s){ text=s; }
+  Token save(){ return new Snap(text); }
+  void restore(Token t){ text=((Snap)t).value(); }
+}</pre><h3>Call trace</h3><ol><li>Save draft A</li><li>Edit to B</li><li>Restore A</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>What must production undo check?</summary><p>Validate token type and owner before restoring. Bound history or use deltas for large snapshots. External effects need compensation.</p></details></div></section><section hidden><small class=answer>16.19 · Behavioral · P1</small><h2 class=answer>Observer</h2><p><b>Multiple independent consumers need local price updates.</b></p><div class=answer>Maintain subscriptions and notify each listener on change.<h3>Java 17</h3><pre>class Feed {
+  final List&lt;LongConsumer&gt; listeners=new CopyOnWriteArrayList&lt;&gt;();
+  void publish(long price){ listeners.forEach(l -&gt; l.accept(price)); }
+}</pre><h3>Call trace</h3><ol><li>Register chart and audit</li><li>Publish 101</li><li>Chart then audit receive 101</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>What if the first listener throws?</summary><p>This loop stops. Isolate failures when subscribers are independent. Define unsubscribe, ordering and backpressure. Local callbacks offer no durable replay.</p></details></div></section><section hidden><small class=answer>16.20 · Behavioral · P1</small><h2 class=answer>State</h2><p><b>An order accepts different operations depending on its lifecycle.</b></p><div class=answer>Delegate to a state object. A transition replaces the current delegate.<h3>Java 17</h3><pre>interface Phase { Phase submit(); }
+class Draft implements Phase {
+  public Phase submit(){ return new Sent(); }
+}
+class Sent implements Phase {
+  public Phase submit(){ throw new IllegalStateException(); }
+}
+class Order { Phase p=new Draft(); void submit(){ p=p.submit(); } }</pre><h3>Call trace</h3><ol><li>Draft receives submit</li><li>Install Sent</li><li>Second submit throws</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Can concurrent callers both submit?</summary><p>Yes. Protect the transition atomically. Across instances use conditional persistence with a version and make downstream effects idempotent.</p></details></div></section><section hidden><small class=answer>16.21 · Behavioral · P1</small><h2 class=answer>Strategy</h2><p><b>Select a fee algorithm by client tier.</b></p><div class=answer>Inject an interchangeable policy behind a function contract. The caller selects the policy independently of the calculation.<h3>Java 17</h3><pre>long fee(long units, LongUnaryOperator policy){
+  return policy.applyAsLong(units);
+}
+long standard(){ return fee(10, n -&gt; n*2); }</pre><h3>Call trace</h3><ol><li>Select two units of fee per item</li><li>Apply to 10</li><li>Return 20</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Why use a lambda?</summary><p>A single stateless operation fits a function. Use a named policy for multiple related operations, dependencies or explicit rounding rules.</p></details></div></section><section hidden><small class=answer>16.22 · Behavioral · P1</small><h2 class=answer>Template Method</h2><p><b>All imports must read, validate and save in a fixed order.</b></p><div class=answer>A base class owns the final algorithm. Subclasses override specific steps.<h3>Java 17</h3><pre>abstract class ImportJob {
+  final void run(){ String s=read(); validate(s); save(s); }
+  abstract String read();
+  void validate(String s){ if(s.isBlank()) throw new IllegalArgumentException(); }
+  abstract void save(String s);
+}</pre><h3>Call trace</h3><ol><li>Read blank row</li><li>Validation throws</li><li>Save skipped</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>Can a subclass bypass validation?</summary><p>It can override validate here. Make mandatory checks private or final and provide an additional optional hook. Prefer injected strategies for independent variations.</p></details></div></section><section hidden><small class=answer>16.23 · Behavioral · P1</small><h2 class=answer>Visitor</h2><p><b>Add valuation and audit operations to stable instrument types.</b></p><div class=answer>Each element calls the matching overloaded visitor method using its own concrete type. This enables double dispatch.<h3>Java 17</h3><pre>interface Instrument { long accept(Value v); }
+record Bond(long face) implements Instrument {
+  public long accept(Value v){ return v.visit(this); }
+}
+record Stock(long shares) implements Instrument {
+  public long accept(Value v){ return v.visit(this); }
+}
+interface Value { long visit(Bond b); long visit(Stock s); }</pre><h3>Call trace</h3><ol><li>Instrument holds Stock</li><li>Stock.accept runs</li><li>Compiler selects visit(Stock)</li><li>Concrete visitor supplies calculation</li></ol><button onclick="step()">Next step</button><button onclick="play(this)">Play</button><details><summary>What changes when adding Option?</summary><p>Extend the visitor contract and update implementations. A new operation only needs another visitor. For a small closed hierarchy a sealed-type switch can simplify traversal.</p></details></div></section>
+<script>
+const cards=[...document.querySelectorAll('section')],pick=document.querySelector('select'),revealBtn=document.querySelector('#reveal');
+let i=0,k=0,timer;
+function show(j){clearInterval(timer);i=(j+23)%23;pick.value=i;document.body.className='';revealBtn.hidden=true;cards.forEach((c,x)=>c.hidden=x!==i);cards[i].querySelector('details').open=false;k=-1;step()}
+function step(){let items=cards[i].querySelectorAll('li');k=(k+1)%items.length;items.forEach((x,y)=>x.className=y===k?'on':'');if(k===items.length-1)clearInterval(timer)}
+function play(){clearInterval(timer);k=-1;step();timer=setInterval(step,1450)}
+function quiz(){show(i+1+Math.floor(Math.random()*22));document.body.className='quiz';revealBtn.hidden=false}
+show(0)
+</script></html>

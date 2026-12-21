@@ -1,0 +1,230 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Concurrency • 10 / 01</title>
+<style>
+body{margin:auto;max-width:880px;padding:5vw 5%;background:#f3f6f6;color:#152c40;font:17px/1.55 system-ui}header,pre{background:#102941;color:white;padding:25px;border-radius:16px;overflow:auto}h1,h2{line-height:1.17}h1{font-size:clamp(32px,5vw,54px)}small,b,a{color:#006c63}header small,header a{color:#81e5cf}section,details{background:white;border:1px solid #d7e2e3;padding:16px;margin:10px 0;border-radius:12px}button,select{background:#00665f;color:white;border:none;border-radius:7px;padding:10px;margin:4px;font:inherit;cursor:pointer;max-width:100%}button:disabled{opacity:.45}summary{cursor:pointer;font-weight:600}output{display:block;background:#e0f4ee;padding:16px;margin:12px 0;border-left:4px solid #00776c}pre{font-size:14px}label{display:block;padding:6px}nav a{margin-right:14px}progress{accent-color:#00776c;width:100%}</style>
+<header><small>JAVA MASTERCLASS　 /　 10.01 – 10.10　 /　 4 HOURS</small><h1>Who runs the task?<br>Who owns the result?</h1><p>Trace a market data request from submission to cancellation.</p><nav><a href=#lab>Simulations</a><a href=#code>Java lab</a><a href=#quiz>Interview</a><a href=#track>70 topics</a></nav></header>
+<h2 id=lab>Execution lab</h2><p>Choose a scenario. Predict the next state before stepping forward. These are illustrative schedules. The Java lab below runs on a real JVM.</p>
+<section><select id=mode aria-label="Scenario"></select><progress id=bar></progress><output id=state aria-live=polite></output><p id=why></p><button id=back>Back</button><button id=next>Next step</button><button id=reset>Reset</button></section>
+<script>
+const traces={
+'01 • Isolation and shared memory':[
+['JVM A · price 80 | JVM B · price 80','Separate heaps hold two independent copies.'],
+['A / reader loads 80','A local primitive snapshot survives an update.'],
+['A / writer publishes 81 | B · 80','Assume a volatile field. A fresh read in A sees 81. B needs explicit communication.'],
+['A / reader uses 80 | B · 80','Publication cannot retroactively change a local copy. Check freshness at the decision point.']],
+'02 • Platform workers, one CPU':[
+['P1 ready | P2 ready','Both can report RUNNABLE.'],
+['CPU → P1 | P2 ready','P1 computes risk. There is one CPU slot.'],
+['CPU → P2 | P1 ready','Preemption saves P1’s execution context. No Java lock is released.'],
+['CPU → P1 | P2 asleep','P2 sleeps. P1 resumes and may encounter cold cache lines.']],
+'03 • Virtual threads, one carrier':[
+['C1 → V1 | V2 queued','V1 starts a supported blocking socket read.'],
+['C1 → V2 | V1 parked','V1 unmounts. Its suspended frames are retained in heap stack chunks.'],
+['C1 → V2 | V1 ready','The response arrives. Readiness does not guarantee immediate execution.'],
+['C1 → V1 | V2 finished','V1 resumes with its own logical identity. Carrier changes are also possible.']],
+'04 • Lifecycle and monitor contention':[
+['A owns lock | B NEW','B is an unstarted platform thread.'],
+['B RUNNABLE','start makes B eligible.'],
+['B BLOCKED','B tries to enter synchronized while A holds the monitor.'],
+['B RUNNABLE','A exits and B acquires the monitor.'],
+['B TIMED_WAITING','B sleeps inside synchronized and keeps the monitor.'],
+['B WAITING','After waking B calls lock.wait() with no timeout, releasing this monitor.'],
+['B BLOCKED','A notifies B and keeps the monitor. B must reacquire it.'],
+['B TERMINATED','B reacquires, validates the predicate, exits the block and returns.']],
+'05 • Runnable and Callable':[
+['Caller → audit.run()','Direct invocation runs synchronously.'],
+['Caller → submit(quote) | Future pending','A worker may start even before submit returns.'],
+['Worker → quote.call() | caller waiting','In this schedule get waits for completion.'],
+['Worker returns 8125 | Future SUCCESS','The executor records the returned value.'],
+['Caller receives 8125','Successful get provides visibility of the computation’s earlier writes.']],
+'06 • Timeout and cancellation':[
+['Worker inside gate | Future RUNNING','A latch prevents completion.'],
+['get expires | Future RUNNING','Only the caller’s wait timed out.'],
+['cancel(false) succeeds | Future CANCELLED','This implementation accepts cancellation while running. No interrupt is requested.'],
+['get throws CancellationException | worker still inside','A terminal handle cannot prove worker exit.'],
+['Gate opens | worker exits','The result is discarded. Any external side effect may still happen.']],
+'07 • Failed computation':[
+['Callable starts','The caller retains the Future.'],
+['IOException | Future FAILED','The executor captures the failure. isDone is true.'],
+['get throws ExecutionException','Inspect getCause() for the original IOException. No retry is automatic.']]
+};
+const el=id=>document.getElementById(id),m=el('mode');Object.keys(traces).forEach(k=>m.add(new Option(k,k)));let i=0;
+function show(n){let t=traces[m.value];i=n;el('bar').max=t.length;el('bar').value=i+1;el('state').textContent=(i+1)+' / '+t.length+'　'+t[i][0];el('why').textContent=t[i][1];el('back').disabled=!i;el('next').disabled=i===t.length-1}
+m.onchange=el('reset').onclick=()=>show(0);el('back').onclick=()=>show(i-1);el('next').onclick=()=>show(i+1);show(0)
+</script>
+<h2 id=code>Run on JDK 21</h2><p>Save as QuoteLab.java and run <code>java QuoteLab.java</code>. Predict whether the worker exits before the second get. Then try cancel(true). The interrupted worker can exit before the observation, so the output can vary.</p><pre>import java.util.concurrent.*;
+
+public class QuoteLab {
+    public static void main(String[] args) throws Exception {
+        Thread caller = Thread.currentThread();
+        Runnable audit = () -&gt; System.out.println(&quot;On caller? &quot; +
+            (Thread.currentThread() == caller));
+        Thread worker = Thread.ofPlatform().unstarted(audit);
+        worker.run();
+        System.out.println(worker.getState());
+        worker.start();
+        worker.join();
+        System.out.println(worker.getState());
+
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var exited = new CountDownLatch(1);
+            Callable&lt;Integer&gt; quote = () -&gt; {
+                try {
+                    entered.countDown();
+                    release.await();
+                    return 8125;
+                } finally {
+                    exited.countDown();
+                }
+            };
+            Future&lt;Integer&gt; f = pool.submit(quote);
+            try {
+                entered.await();
+                try {
+                    f.get(10, TimeUnit.MILLISECONDS);
+                    throw new AssertionError(&quot;Gate was closed&quot;);
+                } catch (TimeoutException expected) {
+                    System.out.println(&quot;After timeout &quot; + f.state());
+                }
+                System.out.println(&quot;Cancelled &quot; + f.cancel(false));
+                System.out.println(&quot;Task still inside &quot; + (exited.getCount() == 1));
+                try {
+                    f.get();
+                } catch (CancellationException expected) {
+                    System.out.println(&quot;Result unavailable&quot;);
+                }
+            } finally {
+                release.countDown();
+            }
+            exited.await();
+            System.out.println(&quot;Fresh quote &quot; + pool.submit(quote).get());
+            Future&lt;Integer&gt; failed = pool.submit((Callable&lt;Integer&gt;) () -&gt; {
+                throw new java.io.IOException(&quot;Feed disconnected&quot;);
+            });
+            try {
+                failed.get();
+            } catch (ExecutionException e) {
+                System.out.println(e.getCause());
+            }
+        }
+    }
+}
+</pre><h3>Observed output with cancel(false)</h3><pre>On caller? true
+NEW
+On caller? false
+TERMINATED
+After timeout RUNNING
+Cancelled true
+Task still inside true
+Result unavailable
+Fresh quote 8125
+java.io.IOException: Feed disconnected
+</pre>
+<h2 id=quiz>Interview rehearsal</h2><p>Answer aloud first. Expand each question for the reasoning and follow-up.</p>
+<details><summary>Q571　Why do four JVMs show four different prices?</summary><p>Each process owns a separate heap. Local synchronization cannot propagate a cache update across JVMs.</p><b>Follow-up</b>　How would you recover missed updates? Use a durable sequence and replay gaps or resnapshot.</details>
+<details><summary>Q572　Can two threads race through local variables?</summary><p>Two independent local references may point to the same mutable object. Conflicting unsynchronized field accesses can race.</p><b>Follow-up</b>　Does final fix this? It prevents reference reassignment but permits mutation of the referent.</details>
+<details><summary>Q573　Why can thread creation fail with free heap?</summary><p>Platform threads need native resources including stack address space and OS thread capacity.</p><b>Follow-up</b>　Check process limits, container PID limits, native memory and live thread growth.</details>
+<details><summary>Q574　Why reuse a platform worker?</summary><p>Reuse amortizes creation and permits a concurrency cap. A bounded worker count alone leaves queue growth possible.</p><b>Follow-up</b>　Bound the queue and define rejection or admission policy.</details>
+<details><summary>Q575　Will virtual threads speed up one CPU-heavy valuation?</summary><p>They cannot reduce its arithmetic or create additional cores. Their primary gain is throughput with many waiting tasks.</p><b>Follow-up</b>　For independent valuations, test bounded CPU parallelism against the actual CPU quota.</details>
+<details><summary>Q576　Can 10,000 virtual threads use 30 DB connections simultaneously?</summary><p>Only 30 can hold one connection each. Additional requests wait, consume memory and risk exceeding deadlines.</p><b>Follow-up</b>　Bound admission and apply connection acquisition timeouts before expensive work.</details>
+<details><summary>Q577　What does calling run twice do?</summary><p>Direct calls on an ordinary platform Thread with a target invoke the target twice on the caller. Neither call consumes start permission.</p><b>Follow-up</b>　Direct run on a virtual Thread does nothing. Invoke the task itself for synchronous execution.</details>
+<details><summary>Q578　What makes a plain result visible after join?</summary><p>Thread termination happens-before another thread successfully detects it. After a completed join the result is visible.</p><b>Follow-up</b>　A timed join can return early. Confirm termination before reading the result.</details>
+<details><summary>Q579　Why can RUNNABLE coexist with low CPU?</summary><p>A thread can be waiting for CPU or inside certain native I/O paths. A JVM state is only a snapshot.</p><b>Follow-up</b>　Compare stack samples with per-thread CPU deltas and I/O events.</details>
+<details><summary>Q580　Why is a lock waiter WAITING instead of BLOCKED?</summary><p>A contended ReentrantLock commonly parks via AQS. BLOCKED is specific to monitor acquisition or reentry.</p><b>Follow-up</b>　Find the owner and inspect its stack before changing the lock.</details>
+<details><summary>Q581　Does starting A first guarantee A logs first?</summary><p>The caller orders the starts. The scheduler can run B’s log before A’s.</p><b>Follow-up</b>　Use a latch after A’s required action to establish an explicit dependency.</details>
+<details><summary>Q582　Can a virtual thread change carriers mid-request?</summary><p>Yes. After unmounting it may resume on another carrier. Thread.currentThread still represents the virtual thread.</p><b>Follow-up</b>　Avoid using native thread identity as a request key.</details>
+<details><summary>Q583　What is saved when the OS preempts a worker?</summary><p>The OS preserves execution context such as registers, stack pointer and instruction position. It does not copy the Java heap.</p><b>Follow-up</b>　Cold caches or migration can add indirect cost.</details>
+<details><summary>Q584　How would you diagnose excessive switching?</summary><p>Compare switches per completed request, runnable queue, CPU and p99 under fixed offered load. Vary worker count independently.</p><b>Follow-up</b>　If CPU is low, investigate voluntary waits and downstream saturation.</details>
+<details><summary>Q585　Can a Runnable fail without a visible log?</summary><p>Yes. submit typically captures the exception in a Future. Ignoring it can hide the failure.</p><b>Follow-up</b>　With execute on a standard ThreadPoolExecutor an escaping unchecked exception can reach the worker’s uncaught exception handler.</details>
+<details><summary>Q586　Is a captured effectively final list safe?</summary><p>The reference is stable. Concurrent ArrayList mutation is still unsafe.</p><b>Follow-up</b>　Prefer per-task results combined by a single owner after get.</details>
+<details><summary>Q587　Why choose Callable for a price lookup?</summary><p>It returns a typed value and can declare checked failures. The executor provides the asynchronous boundary.</p><b>Follow-up</b>　Calling call directly is synchronous and propagates the original exception.</details>
+<details><summary>Q588　How do you distinguish a failed worker from an interrupted caller?</summary><p>ExecutionException wraps a computation failure. InterruptedException from get means the waiting caller was interrupted.</p><b>Follow-up</b>　Propagate interruption or restore the flag when translating it. Decide separately whether to cancel the task.</details>
+<details><summary>Q589　Does a 100 ms get budget bound two sequential waits?</summary><p>Giving each get 100 ms can consume about 200 ms. Use one monotonic deadline and recompute the remaining duration.</p><b>Follow-up</b>　Carry the remaining budget into connection and read timeouts too.</details>
+<details><summary>Q590　Can you retry a trade because its Future was cancelled?</summary><p>Cancellation establishes no rollback guarantee. The original write might have committed.</p><b>Follow-up</b>　Use a stable business idempotency key, enforce uniqueness and reconcile uncertain outcomes before retry.</details>
+<h2 id=track>Module 10 — Multithreading and Java Concurrency</h2><p>Cover from beginner to expert. Provide interactive simulations for each major concurrency mechanism.</p><p>28 hours · 150 questions · 4 hours per part. Check topics after recall. Marks last until reload.</p>
+<section><b>Part 01　·　Q571–Q590</b>
+<label><input type=checkbox> 10.01 [P0] Process versus thread</label>
+<label><input type=checkbox> 10.02 [P0] Platform threads</label>
+<label><input type=checkbox> 10.03 [P2] Virtual threads</label>
+<label><input type=checkbox> 10.04 [P0] Thread lifecycle</label>
+<label><input type=checkbox> 10.05 [P0] Thread states</label>
+<label><input type=checkbox> 10.06 [P0] Thread scheduling</label>
+<label><input type=checkbox> 10.07 [P0] Context switching</label>
+<label><input type=checkbox> 10.08 [P0] Runnable</label>
+<label><input type=checkbox> 10.09 [P0] Callable</label>
+<label><input type=checkbox> 10.10 [P0] Future</label>
+</section>
+<section><b>Part 02　·　Q591–Q610</b>
+<label><input type=checkbox> 10.11 [P0] FutureTask</label>
+<label><input type=checkbox> 10.12 [P3] Thread priorities</label>
+<label><input type=checkbox> 10.13 [P0] Daemon threads</label>
+<label><input type=checkbox> 10.14 [P0] Thread interruption</label>
+<label><input type=checkbox> 10.15 [P0] sleep</label>
+<label><input type=checkbox> 10.16 [P0] wait</label>
+<label><input type=checkbox> 10.17 [P0] notify</label>
+<label><input type=checkbox> 10.18 [P0] notifyAll</label>
+<label><input type=checkbox> 10.19 [P0] join</label>
+<label><input type=checkbox> 10.20 [P0] yield</label>
+</section>
+<section><b>Part 03　·　Q611–Q630</b>
+<label><input type=checkbox> 10.21 [P0] ThreadLocal</label>
+<label><input type=checkbox> 10.22 [P3] InheritableThreadLocal</label>
+<label><input type=checkbox> 10.23 [P2] Scoped values</label>
+<label><input type=checkbox> 10.24 [P0] Race conditions</label>
+<label><input type=checkbox> 10.25 [P0] Critical sections</label>
+<label><input type=checkbox> 10.26 [P0] Data races</label>
+<label><input type=checkbox> 10.27 [P0] Atomicity</label>
+<label><input type=checkbox> 10.28 [P0] Visibility</label>
+<label><input type=checkbox> 10.29 [P0] Ordering</label>
+</section>
+<section><b>Part 04　·　Q631–Q652</b>
+<label><input type=checkbox> 10.30 [P0] synchronized</label>
+<label><input type=checkbox> 10.31 [P0] volatile</label>
+<label><input type=checkbox> 10.32 [P0] Monitor locks</label>
+<label><input type=checkbox> 10.33 [P0] Intrinsic locks</label>
+<label><input type=checkbox> 10.34 [P0] ReentrantLock</label>
+<label><input type=checkbox> 10.35 [P0] ReadWriteLock</label>
+<label><input type=checkbox> 10.36 [P0] ReentrantReadWriteLock</label>
+<label><input type=checkbox> 10.37 [P0] StampedLock</label>
+<label><input type=checkbox> 10.38 [P0] Condition</label>
+</section>
+<section><b>Part 05　·　Q653–Q676</b>
+<label><input type=checkbox> 10.39 [P0] Semaphore</label>
+<label><input type=checkbox> 10.40 [P0] CountDownLatch</label>
+<label><input type=checkbox> 10.41 [P0] CyclicBarrier</label>
+<label><input type=checkbox> 10.42 [P0] Phaser</label>
+<label><input type=checkbox> 10.43 [P3] Exchanger</label>
+<label><input type=checkbox> 10.44 [P0] LockSupport</label>
+<label><input type=checkbox> 10.45 [P0] Deadlock</label>
+<label><input type=checkbox> 10.46 [P0] Livelock</label>
+<label><input type=checkbox> 10.47 [P0] Starvation</label>
+<label><input type=checkbox> 10.48 [P0] Lock contention</label>
+<label><input type=checkbox> 10.49 [P0] Fair and unfair locks</label>
+<label><input type=checkbox> 10.50 [P0] Optimistic and pessimistic locking</label>
+</section>
+<section><b>Part 06　·　Q677–Q698</b>
+<label><input type=checkbox> 10.51 [P0] Compare-and-swap</label>
+<label><input type=checkbox> 10.52 [P0] ABA problem</label>
+<label><input type=checkbox> 10.53 [P0] Atomic classes</label>
+<label><input type=checkbox> 10.54 [P0] AtomicStampedReference</label>
+<label><input type=checkbox> 10.55 [P0] LongAdder</label>
+<label><input type=checkbox> 10.56 [P0] LongAccumulator</label>
+<label><input type=checkbox> 10.57 [P0] AbstractQueuedSynchronizer</label>
+<label><input type=checkbox> 10.58 [P0] Concurrent collections</label>
+<label><input type=checkbox> 10.59 [P2] False sharing</label>
+<label><input type=checkbox> 10.60 [P2] Cache coherence</label>
+</section>
+<section><b>Part 07　·　Q699–Q720</b>
+<label><input type=checkbox> 10.61 [P0] Memory barriers</label>
+<label><input type=checkbox> 10.62 [P0] Safe publication</label>
+<label><input type=checkbox> 10.63 [P0] Double-checked locking</label>
+<label><input type=checkbox> 10.64 [P0] Thread confinement</label>
+<label><input type=checkbox> 10.65 [P2] Lock-free programming</label>
+<label><input type=checkbox> 10.66 [P2] Wait-free programming</label>
+<label><input type=checkbox> 10.67 [P0] Producer-consumer problem</label>
+<label><input type=checkbox> 10.68 [P0] Thread-safe singleton</label>
+<label><input type=checkbox> 10.69 [P0] Bounded concurrency</label>
+<label><input type=checkbox> 10.70 [P0] Backpressure</label>
+</section>
+</html>

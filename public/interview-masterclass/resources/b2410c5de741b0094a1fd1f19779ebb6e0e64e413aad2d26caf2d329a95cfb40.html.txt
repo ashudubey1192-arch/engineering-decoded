@@ -1,0 +1,198 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>19.1 • Spring Core | Java Interview Masterclass</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f2;color:#18333b;font:17px/1.6 system-ui}main{max-width:1180px;margin:auto;display:grid;grid-template-columns:260px minmax(0,1fr);gap:38px;padding:24px}nav{position:sticky;top:16px;align-self:start;max-height:95vh;overflow:auto}nav a{display:block;padding:6px 9px;font-size:14px;text-decoration:none;border-radius:6px}nav a:hover,nav a.active{background:#d8eee0}a,small{color:#096956}small{font:bold 12px monospace;letter-spacing:1px}section,header{background:white;padding:clamp(18px,4vw,42px);border-radius:18px;margin-bottom:20px;border:1px solid #dee6de;scroll-margin:15px}header,pre{background:#102f38;color:#f7fbfa}header small{color:#9af1c9}h1,h2,h3{line-height:1.15;margin:12px 0}h1{font-size:clamp(32px,5vw,56px);letter-spacing:-1.5px}h2{font-size:30px}h3{font-size:19px;color:#126955}pre{padding:20px;border-radius:10px;overflow:auto;font:14px/1.65 monospace}details{border-top:1px solid #dae4df;padding:13px 0}summary,button,select{cursor:pointer;font-weight:600}button,select{padding:10px 14px;background:#e4f3ed;color:#124c40;border:0;border-radius:7px;font-size:15px;max-width:100%;margin:3px}button:disabled{opacity:.45}#play{background:#126955;color:white}#rail{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0}#rail span{padding:8px;border:1px solid #d1dfdb;border-radius:7px;font:14px monospace}#rail .done{background:#d8eee0}#rail .now{background:#ffda88;animation:pop .35s ease-out}@keyframes pop{from{transform:translateY(-6px)}}#caption{min-height:85px}article{min-width:0}nav strong{display:block;padding:9px} @media(max-width:850px){main{display:block;padding:12px}nav{position:static;display:flex;overflow:auto;white-space:nowrap;margin-bottom:14px}nav strong{display:none}}@media print{main{display:block}nav,button,select{display:none}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{break-before:page}details>*{display:block}}
+</style>
+<main><nav><strong>JAVA　/　19.1</strong><a href="#trace">Trace the container</a><a href="#s0">19.01　Spring Core</a><a href="#s1">19.02　IoC</a><a href="#s2">19.03　Dependency Injection</a><a href="#s3">19.04　BeanFactory</a><a href="#s4">19.05　ApplicationContext</a><a href="#s5">19.06　Bean lifecycle</a><a href="#s6">19.07　Bean scopes</a><a href="#s7">19.08　Constructor injection</a><a href="#s8">19.09　Circular dependencies</a><a href="#s9">19.10　BeanPostProcessor</a><a href="#s10">19.11　Application events</a><a href="#lab">Run the lab</a><a href="#refs">Spring references</a></nav>
+<article><header><small>JAVA INTERVIEW MASTERCLASS　 /　 MODULE 19</small><h1>Spring Framework<br>and Spring Boot</h1>Part 1　·　11 core topics　·　22 interview questions<p>Follow a trade from container startup to audit. Predict the next step, read the Java example, then answer each question aloud before expanding it.</p></header>
+<section id="trace"><small>INTERACTIVE WALKTHROUGH</small><h2>Inside the trade desk</h2>
+<select id="mode" aria-label="Scenario"><option>Bean lifecycle</option><option>Direct prototype injection</option><option>Provider lookup</option><option>Constructor cycle</option><option>Inline event</option></select>
+<div id="rail"></div><small id="counter"></small><p id="caption" aria-live="polite"></p>
+<button id="back">Back</button><button id="play">Play</button><button id="next">Next</button><button id="reset">Reset</button>
+</section>
+<p>Examples are focused excerpts. The complete lab follows the lessons. Expand each interview question to check your answer.</p><section id="s0"><small>19.01　 /　 P0</small><h2>Spring Core</h2><h3>What turns a class into a bean?</h3><p>Spring Core supplies the container infrastructure for describing, constructing and connecting objects. A bean definition is a recipe with a type or factory method, dependencies, scope and lifecycle settings. The object produced from that recipe is the bean. Scanning, explicit imports and @Bean methods are different ways to register recipes.</p><p>Spring Boot starts a Spring application context and adds conventions. @SpringBootApplication combines configuration, component scanning and conditional auto-configuration. A starter brings dependencies onto the classpath. Conditions determine which configuration applies. When a default is missing, inspect the conditions report with --debug and check for your own replacement bean.</p><pre>@Configuration(proxyBeanMethods = false)
+class Limits {
+    @Bean Limit fx() { return () -&gt; 100; }
+    @Bean Policy policy(Limit fx) { return new Policy(fx); }
+}</pre><details><summary>Why can calling fx() directly inside policy() be a bug?</summary><p>With method proxying disabled, a direct call executes ordinary Java. It can bypass the managed instance and lifecycle. Method parameters ask the container to supply a dependency. This snippet assumes one Limit.</p></details><details><summary>Does @Service guarantee discovery?</summary><p>Only if the class enters the context through scanning or another registration route. A Boot scan typically begins at the application class package. Check exclusions, profiles and package boundaries.</p></details></section><section id="s1"><small>19.02　 /　 P0</small><h2>IoC</h2><h3>Who controls the creation of the trade desk?</h3><p>Inversion of control means the framework drives a part of the program that application code could otherwise coordinate. At startup Spring reads definitions, resolves dependencies and invokes constructors. During shutdown it calls registered cleanup methods. Your business logic still decides whether a trade is acceptable.</p><p>Dependency injection is one way to invert responsibility for obtaining collaborators. A listener callback illustrates another form of control inversion. A service calling context.getBean repeatedly takes responsibility for lookup and hides requirements from callers. Keep lookups at the application boundary or use a narrowly typed provider for dynamic creation.</p><pre>try (var ctx = new AnnotationConfigApplicationContext(Wiring.class)) {
+    Desk desk = ctx.getBean(Desk.class);
+    desk.submit(&quot;T1&quot;, 100);
+} // close triggers singleton cleanup</pre><details><summary>Can you use IoC without Spring?</summary><p>Yes. A runner can accept a callback and decide when to invoke it. A plain Java composition root can also construct a service with injected dependencies.</p></details><details><summary>Why does new Desk(...) skip lifecycle methods?</summary><p>An ordinary constructor call does not register the result with the container. A factory method can use new and return the result to Spring for further processing.</p></details></section><section id="s2"><small>19.03　 /　 P0</small><h2>Dependency Injection</h2><h3>How does Spring choose between two risk limits?</h3><p>For a single required parameter, Spring looks for compatible candidates, using type information including generics where available. A qualifier narrows the candidates. A unique primary can resolve competing eligible beans. Other resolution rules include parameter-name matching when names are available. Avoid relying on names for business-critical routing.</p><p>For a pipeline, inject List&lt;Rule&gt; and order the implementations with @Order. A primary does not remove other matching beans from a collection. Use setter injection when a sensible default genuinely exists. Field injection hides requirements and makes direct construction harder to test.</p><pre>@Bean Limit fx() { return () -&gt; 100; }
+@Bean Limit equity() { return () -&gt; 500; }
+@Bean Policy policy(@Qualifier(&quot;fx&quot;) Limit limit) {
+    return new Policy(limit);
+}</pre><details><summary>What happens when you delete the lab qualifier?</summary><p>Both limits match, neither is primary and the parameter named limit selects neither. Expect an UnsatisfiedDependencyException with a NoUniqueBeanDefinitionException cause.</p></details><details><summary>Does Optional&lt;Limit&gt; solve ambiguity?</summary><p>It represents absence. Two equally suitable candidates still require a selection rule. For dynamic discovery use ObjectProvider and choose getIfUnique only when ambiguity can safely mean no result.</p></details></section><section id="s3"><small>19.04　 /　 P0</small><h2>BeanFactory</h2><h3>When does a definition become an instance?</h3><p>BeanFactory defines basic retrieval, type and scope queries. DefaultListableBeanFactory also maintains definitions. On a typical singleton lookup it checks the cache, resolves the definition and dependencies, creates and processes the object, then caches the exposed reference. A second lookup returns that reference.</p><p>A standalone factory can pre-instantiate singletons explicitly. It does not automatically perform the full application-context refresh sequence. Register required processors yourself when working at this level. Use a bare factory for targeted infrastructure tests where that control matters.</p><pre>var f = new DefaultListableBeanFactory();
+f.registerBeanDefinition(&quot;ticket&quot;, new RootBeanDefinition(Ticket.class));
+boolean before = f.containsSingleton(&quot;ticket&quot;); // false
+Object first = f.getBean(&quot;ticket&quot;);
+boolean same = first == f.getBean(&quot;ticket&quot;); // true</pre><details><summary>How is FactoryBean different from BeanFactory?</summary><p>A FactoryBean is a managed producer. For a producer named rates, getBean(&quot;rates&quot;) returns its product and getBean(&quot;&amp;rates&quot;) returns the factory object. BeanFactory is the container access contract.</p></details><details><summary>Can containsBean be true before construction?</summary><p>Yes. A name can resolve to a registered definition before an instance is cached. containsSingleton checks the local singleton registry specifically.</p></details></section><section id="s4"><small>19.05　 /　 P0</small><h2>ApplicationContext</h2><h3>What happens during refresh?</h3><p>ApplicationContext extends the factory capabilities with resources, environment and profiles, localized messages and event publication. A typical refresh prepares a bean factory, runs factory post-processors, registers instance processors, configures event infrastructure, creates remaining eager singletons and publishes ContextRefreshedEvent.</p><p>The constructor taking configuration classes refreshes automatically. Use the empty constructor to set profiles and register configuration before refresh. Boot adds its own startup milestones. ApplicationReadyEvent normally follows execution of application and command-line runners. A context refresh alone does not establish that every external dependency is healthy.</p><pre>try (var c = new AnnotationConfigApplicationContext()) {
+    c.getEnvironment().setActiveProfiles(&quot;test&quot;);
+    c.register(Wiring.class);
+    c.refresh();
+}</pre><details><summary>Can an @Lazy singleton still start eagerly?</summary><p>Yes. If an eager bean directly needs it, Spring must satisfy that dependency. A lazy injection proxy or provider can defer resolution until use.</p></details><details><summary>Where would you investigate a missing bean?</summary><p>Check registration and scan roots, active profiles, conditional configuration, type and qualifiers. In a hierarchy, a child can resolve a parent bean, while a parent generally cannot see its child&#x27;s local beans.</p></details></section><section id="s5"><small>19.06　 /　 P0</small><h2>Bean lifecycle</h2><h3>When is the desk safe to use?</h3><p>Typical creation resolves constructor arguments, constructs the target, populates fields and setters, and invokes awareness callbacks. Before-initialization processors run, including the processor that invokes @PostConstruct. Next come afterPropertiesSet and a distinct custom init method. After-initialization processors may expose a proxy.</p><p>On orderly shutdown a managed singleton can receive @PreDestroy, DisposableBean.destroy and a distinct configured destroy method, in that order. Prefer one hook per concern. Keep initialization local and short. Remote warm-up during creation can delay startup or cause lock dependencies. Use a runner with explicit readiness handling for expensive work.</p><pre>@PostConstruct void validate() {
+    if (limit.cap() &lt;= 0) throw new IllegalArgumentException();
+}
+@PreDestroy void stop() { trace.add(&quot;stop&quot;); }</pre><details><summary>Why might @Transactional fail inside @PostConstruct?</summary><p>With ordinary proxy-based transactions, the target is still being initialized. A call on this also bypasses the external proxy. Invoke a separate transactional service through its proxy from a later startup phase.</p></details><details><summary>Will cleanup always run?</summary><p>A normal close invokes registered singleton destruction callbacks. A forced process kill gives no such guarantee. Avoid relying on a shutdown hook as the sole way to persist accepted work.</p></details></section><section id="s6"><small>19.07　 /　 P0</small><h2>Bean scopes</h2><h3>Why did two trades share the same ticket?</h3><p>Singleton means one instance per bean definition in a container. Prototype means a new instance for each resolution. Injecting a prototype directly into a singleton resolves it once while constructing that singleton. A provider lets each submission request a fresh instance. Spring initializes prototype instances but leaves their cleanup to the caller.</p><p>In a web-aware context request scope follows an HTTP request, session follows an HTTP session, application follows a ServletContext and websocket follows a WebSocket session in supported messaging infrastructure. A scoped proxy resolves its current target on use. An arbitrary worker thread may have no active request.</p><pre>@Bean @Scope(&quot;prototype&quot;) Ticket ticket() { return new Ticket(); }
+// Inside Desk.submit, once per trade
+Ticket ticket = tickets.getObject();</pre><details><summary>Does singleton imply thread safety?</summary><p>No. Keep per-trade state in local variables. The lab audit list is single-threaded for demonstration. Concurrent publishers require thread-safe storage and, for durable audit, persistence.</p></details><details><summary>When is plain new preferable to prototype?</summary><p>A simple data holder with no managed collaborators is often clearest as a local object. A prototype is useful when each instance needs container wiring or processing.</p></details></section><section id="s7"><small>19.08　 /　 P0</small><h2>Constructor injection</h2><h3>Which dependencies belong in the constructor?</h3><p>Declare mandatory collaborators as constructor parameters and assign them to final fields. With one constructor on an auto-wired component, Spring can use it without @Autowired. Explicitly select a constructor when multiple candidates make the choice unclear. A final reference prevents reassignment while its target may still be mutable.</p><p>For a unit test, pass a fake limit directly and test the decision without bootstrapping Spring. Use a context test for qualifier selection, lifecycle and proxies. A constructor with many unrelated arguments suggests that the service may own too many responsibilities.</p><pre>record Policy(Limit limit) {
+    Policy { Objects.requireNonNull(limit); }
+    boolean accepts(int n) { return n &gt; 0 &amp;&amp; n &lt;= limit.cap(); }
+}
+// Unit test
+var p = new Policy(() -&gt; 100);
+assert p.accepts(100) &amp;&amp; !p.accepts(101);</pre><details><summary>Can a constructor use an injected field?</summary><p>Field and setter population happens later. Use constructor parameters for values required during construction. Avoid publishing this before initialization completes.</p></details><details><summary>How would you inject an optional metrics sink?</summary><p>Use a no-op implementation or inject Optional&lt;Metrics&gt; when absence is meaningful. A required risk control should fail fast if missing.</p></details></section><section id="s8"><small>19.09　 /　 P0</small><h2>Circular dependencies</h2><h3>Why can’t Spring construct A and B?</h3><p>A needs B before the A constructor can run. B needs A before the B constructor can run. Neither instance exists to expose. Inspect the nested creation exception and follow each constructor parameter back to the repeated bean. A missing candidate and a creation cycle have different root causes.</p><p>Some singleton property cycles can use early references when allowed by the container. This risks incomplete initialization. Boot defaults spring.main.allow-circular-references to false. Enabling it cannot resolve two directly required constructor arguments. Prefer moving the workflow into a coordinator that depends on both services.</p><pre>class A { A(B b) {} }
+class B { B(A a) {} }
+// Refactor the workflow
+record TradeFlow(Pricing pricing, Risk risk) {
+    boolean accept(Trade t) { return risk.allows(pricing.quote(t)); }
+}</pre><details><summary>When is @Lazy appropriate?</summary><p>A lazy injection proxy can defer one edge until an actual method call, provided the type is proxyable. Calling it in the constructor can recreate the cycle. A provider gives explicit control over timing.</p></details><details><summary>Would a domain event always fix the cycle?</summary><p>A notification can remove a direct reference when the sender needs no result. If authorisation must complete before acceptance, keep that decision explicit. Synchronous event chains can also recurse.</p></details></section><section id="s9"><small>19.10　 /　 P0</small><h2>BeanPostProcessor</h2><h3>Where can Spring wrap the target?</h3><p>A BeanFactoryPostProcessor modifies configuration metadata before normal bean creation. A BeanPostProcessor sees instances before and after initialization. Specialized subinterfaces can participate earlier, including property population. Auto-proxy creators commonly return a proxy after initialization so callers receive an advised reference.</p><p>Return the incoming bean to preserve the chain when no change is needed. Returning null stops subsequent processing for that phase. A static @Bean method with a clear processor return type permits early discovery without instantiating its enclosing configuration. Keep processor dependencies small to avoid creating business beans too early.</p><pre>@Bean static BeanPostProcessor observer() {
+    return new BeanPostProcessor() {
+        public Object postProcessAfterInitialization(Object bean, String name) {
+            if (bean instanceof Desk) trace.add(&quot;observed&quot;);
+            return bean;
+        }
+    };
+}</pre><details><summary>Why might a dependency miss auto-proxying?</summary><p>A processor that eagerly depends on a service may create it before the full processor chain exists. Look for startup warnings about eligibility and defer or remove that dependency.</p></details><details><summary>Which extension point changes a timeout in a definition?</summary><p>For metadata, use a BeanFactoryPostProcessor before ordinary objects are instantiated. Avoid getBean there because premature creation can bypass later processors.</p></details></section><section id="s10"><small>19.11　 /　 P0</small><h2>Application events</h2><h3>When does the audit listener run?</h3><p>ApplicationEventPublisher hands an event to the context. With the default synchronous multicaster and an ordinary @EventListener, a matching listener executes on the publishing thread before publishEvent returns. A slow listener increases latency. An unhandled listener exception can reach the publisher and influence transaction rollback under the applicable rules.</p><p>@TransactionalEventListener defaults to AFTER_COMMIT. Without an active transaction it normally skips delivery unless fallbackExecution is enabled. Use a separate transaction for new writes after commit. @Async requires async support and shifts work to an executor. Caller transaction context does not automatically travel to the worker.</p><pre>record Accepted(String id, int quantity) {}
+// In the publisher
+events.publishEvent(new Accepted(&quot;T1&quot;, 100));
+// In a managed listener
+@EventListener public void recordTrade(Accepted trade) {
+    seen.add(trade);
+}</pre><details><summary>Can a local event invalidate caches on four JVMs?</summary><p>A local event stays within the application context hierarchy. For multiple nodes, propagate a versioned change through shared messaging with fan-out and reconcile gaps after reconnects.</p></details><details><summary>What if the process dies after commit but before notification?</summary><p>For reliable delivery write an outbox record in the same database transaction as the trade. Relay committed records with retries. Deduplicate by event ID at the consumer because a relay can publish twice.</p></details></section>
+<section id="lab"><small>JAVA 21　 /　 SPRING FRAMEWORK 6.2.8</small><h2>Run the trade desk</h2><p>Extract the companion ZIP. From the folder containing pom.xml, use Maven 3.9 with JDK 21 and Maven Central access. The last test starts a deliberately broken context. Expect a warning followed by a passing check.</p><pre>mvn clean compile exec:java</pre><pre>PASS  definition exists before creation
+PASS  factory caches singleton
+PASS  refresh order
+PASS  shared desk
+PASS  inline event
+PASS  fresh ticket per call
+PASS  FX limit rejects 101 without an event
+PASS  shutdown order [construct, validate, init, observed, stop, destroy]
+PASS  constructor cycle rejected
+</pre><details><summary>Complete Java source</summary><pre>package lab;
+
+import java.util.*;
+import jakarta.annotation.*;
+import org.springframework.beans.factory.*;
+import org.springframework.beans.factory.annotation.*;
+import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.support.*;
+import org.springframework.context.*;
+import org.springframework.context.annotation.*;
+import org.springframework.context.event.EventListener;
+
+public class TradeLab {
+    static final List&lt;String&gt; trace = new ArrayList&lt;&gt;();
+    static void check(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label);
+        System.out.println(&quot;PASS  &quot; + label);
+    }
+    interface Limit { int cap(); }
+    record Accepted(String id, int quantity) {}
+    static class Ticket {}
+    static class Audit {
+        final List&lt;Accepted&gt; seen = new ArrayList&lt;&gt;();
+        Thread listener;
+        @EventListener public void recordTrade(Accepted trade) {
+            listener = Thread.currentThread();
+            seen.add(trade);
+        }
+    }
+    static class Desk implements InitializingBean, DisposableBean {
+        final Limit limit;
+        final ObjectProvider&lt;Ticket&gt; tickets;
+        final ApplicationEventPublisher events;
+        Desk(@Qualifier(&quot;fx&quot;) Limit limit, ObjectProvider&lt;Ticket&gt; tickets,
+             ApplicationEventPublisher events) {
+            this.limit = limit;
+            this.tickets = tickets;
+            this.events = events;
+            trace.add(&quot;construct&quot;);
+        }
+        @PostConstruct void validate() {
+            if (limit.cap() &lt;= 0) throw new IllegalArgumentException();
+            trace.add(&quot;validate&quot;);
+        }
+        public void afterPropertiesSet() { trace.add(&quot;init&quot;); }
+        Ticket submit(String id, int qty) {
+            if (qty &lt;= 0 || qty &gt; limit.cap()) throw new IllegalArgumentException();
+            Ticket ticket = tickets.getObject();
+            events.publishEvent(new Accepted(id, qty));
+            return ticket;
+        }
+        @PreDestroy void stop() { trace.add(&quot;stop&quot;); }
+        public void destroy() { trace.add(&quot;destroy&quot;); }
+    }
+    @Configuration(proxyBeanMethods = false)
+    @Import({Desk.class, Audit.class})
+    static class Wiring {
+        @Bean Limit fx() { return () -&gt; 100; }
+        @Bean Limit equity() { return () -&gt; 500; }
+        @Bean @Scope(&quot;prototype&quot;) Ticket ticket() { return new Ticket(); }
+        @Bean static BeanPostProcessor observer() {
+            return new BeanPostProcessor() {
+                public Object postProcessAfterInitialization(Object bean, String name) {
+                    if (bean instanceof Desk) trace.add(&quot;observed&quot;);
+                    return bean;
+                }
+            };
+        }
+    }
+    static class A { A(B b) {} }
+    static class B { B(A a) {} }
+
+    public static void main(String[] args) {
+        var factory = new DefaultListableBeanFactory();
+        factory.registerBeanDefinition(&quot;ticket&quot;, new RootBeanDefinition(Ticket.class));
+        check(!factory.containsSingleton(&quot;ticket&quot;), &quot;definition exists before creation&quot;);
+        check(factory.getBean(&quot;ticket&quot;) == factory.getBean(&quot;ticket&quot;), &quot;factory caches singleton&quot;);
+        try (var context = new AnnotationConfigApplicationContext(Wiring.class)) {
+            check(trace.equals(List.of(&quot;construct&quot;,&quot;validate&quot;,&quot;init&quot;,&quot;observed&quot;)), &quot;refresh order&quot;);
+            var desk = context.getBean(Desk.class);
+            check(desk == context.getBean(Desk.class), &quot;shared desk&quot;);
+            var audit = context.getBean(Audit.class);
+            Ticket first = desk.submit(&quot;T1&quot;, 100);
+            check(audit.seen.equals(List.of(new Accepted(&quot;T1&quot;,100)))
+                  &amp;&amp; audit.listener == Thread.currentThread(), &quot;inline event&quot;);
+            check(first != desk.submit(&quot;T2&quot;, 30), &quot;fresh ticket per call&quot;);
+            try {
+                desk.submit(&quot;T3&quot;, 101);
+                throw new AssertionError(&quot;expected rejection&quot;);
+            } catch (IllegalArgumentException expected) {
+                check(audit.seen.size() == 2, &quot;FX limit rejects 101 without an event&quot;);
+            }
+        }
+        check(trace.equals(List.of(&quot;construct&quot;,&quot;validate&quot;,&quot;init&quot;,&quot;observed&quot;,&quot;stop&quot;,&quot;destroy&quot;)),
+              &quot;shutdown order &quot; + trace);
+        try (var broken = new AnnotationConfigApplicationContext()) {
+            broken.register(A.class, B.class);
+            try {
+                broken.refresh();
+                throw new AssertionError(&quot;cycle unexpectedly worked&quot;);
+            } catch (BeanCreationException ex) {
+                check(ex.contains(BeanCurrentlyInCreationException.class), &quot;constructor cycle rejected&quot;);
+            }
+        }
+    }
+}
+</pre></details>
+<h3>Change one thing at a time</h3><ol><li>Remove the FX qualifier. Identify the two candidate names in the startup failure.</li><li>Change both ObjectProvider&lt;Ticket&gt; declarations to Ticket and replace tickets.getObject() with tickets. Predict which check fails.</li><li>Throw an unchecked exception inside recordTrade. Identify the line in submit where it surfaces.</li></ol>
+<p>Restore the source between experiments. This lab uses a plain Spring context. To try the wiring in a Boot application, import Wiring into the application configuration in the same package and keep the deliberate A/B cycle outside component scanning.</p></section>
+<section id="refs"><h2>Official references</h2><a href="https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html">Dependencies</a> · <a href="https://docs.spring.io/spring-framework/reference/core/beans/beanfactory.html">BeanFactory</a> · <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html">Lifecycle</a> · <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html">Scopes</a> · <a href="https://docs.spring.io/spring-framework/reference/core/beans/factory-extension.html">Processors</a> · <a href="https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html">Events</a> · <a href="https://docs.spring.io/spring-boot/appendix/application-properties/index.html">Boot properties</a> · <a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html">Transaction-bound events</a> · <a href="https://docs.spring.io/spring-boot/reference/using/using-the-springbootapplication-annotation.html">Boot configuration</a></section>
+</article></main>
+<script>
+const $=id=>document.getElementById(id), scenarios=[
+[['Register','Wiring contributes definitions. No Desk is required yet.'],['Resolve','Spring selects fx for Limit and supplies a provider and event publisher.'],['Construct','Desk stores its dependencies. Field and setter injection, if any, follow construction.'],['Validate','A before-initialization processor invokes @PostConstruct. The cap must be positive.'],['Initialize','afterPropertiesSet runs. A separate custom init method would follow.'],['Expose','The observer records the initialized desk. The context exposes the singleton.'],['Close','Closing the context invokes stop via @PreDestroy, then destroy.']],
+[['Resolve','For this variation, inject Ticket directly into Desk.'],['Desk → #1','Spring resolves the prototype once when building the singleton.'],['T1 → #1','The first trade uses the stored reference.'],['T2 → #1','No second lookup occurs. Mutable ticket data can leak between trades.']],
+[['Desk → provider','The actual lab injects a provider. It has not requested a ticket yet.'],['T1 → getObject','The first submission asks the container to resolve Ticket.'],['T1 → #1','The prototype recipe creates the first ticket.'],['T2 → #2','A second getObject call creates another ticket. The desk is still shared.']],
+[['Create A','The container marks A as currently being created.'],['Need B','The A constructor requires B. No A object exists yet.'],['Need A','The B constructor now requires A. There is no early instance to supply.'],['Fail','Refresh aborts. Look for BeanCurrentlyInCreationException in the cause chain.']],
+[['T1 · 100','The FX limit accepts a quantity of 100.'],['Publish','Desk publishes an immutable Accepted payload on the calling thread.'],['Listen','The default listener appends T1 to the audit list while submit is still on the stack.'],['Return','The listener completes and submit returns a ticket. No durable delivery guarantee follows.']]
+];
+let i=0,timer=null;
+const flow=()=>scenarios[$('mode').selectedIndex];
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function show(){let f=flow();$('rail').innerHTML=f.map(([n],k)=>'<span class="'+(k<i?'done':k===i?'now':'')+'">'+n+'</span>').join('');$('counter').textContent='STEP '+(i+1)+' / '+f.length;$('caption').textContent=f[i][1];$('back').disabled=i===0;$('next').disabled=i===f.length-1;if($('next').disabled)stop()}
+$('mode').onchange=$('reset').onclick=()=>{stop();i=0;show()};
+$('back').onclick=()=>{stop();i--;show()};$('next').onclick=()=>{stop();i++;show()};
+$('play').onclick=()=>{if(timer)return stop();if(i===flow().length-1)i=0;show();$('play').textContent='Pause';timer=setInterval(()=>{i++;show()},3200)};
+const spy=new IntersectionObserver(entries=>entries.forEach(x=>{if(x.isIntersecting){document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+x.target.id))}}),{rootMargin:'0px 0px -65% 0px'});document.querySelectorAll('section').forEach(el=>spy.observe(el));
+show()
+</script></html>

@@ -1,0 +1,151 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>19.2 · Spring Boot interview workshop</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#172e35;font:17px/1.6 system-ui}main,header>div{max-width:970px;margin:auto;padding:24px}header{background:#102e35;color:#fff}header>div{padding-block:44px}h1{font:normal clamp(38px,6vw,64px)/1.07 Georgia;margin:16px 0}h2{font:normal 32px Georgia;margin:8px 0 16px}b,summary,a{color:#00665b}small{font:bold 13px monospace;letter-spacing:1.4px;color:#a85322}header small{color:#9de4ca}section,article{background:white;border:1px solid #d9e1db;border-radius:15px;margin:18px 0;padding:clamp(16px,4vw,34px);overflow-wrap:anywhere}nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px}a{text-underline-offset:4px}button,select{background:#e3efe9;color:#104a42;border:0;font:inherit;border-radius:7px;padding:8px 12px;max-width:100%;margin:3px;cursor:pointer}button:hover,button.active{color:white;background:#00665b}pre{background:#132e36;color:#cdf6e2;overflow:auto;padding:19px;border-radius:10px;font:15px/1.55 monospace}aside{background:#fff3e3;border-left:4px solid #d58a44;padding:14px;margin-bottom:20px}summary{cursor:pointer;font-weight:600;padding:10px 0}details{border-top:1px solid #ddd}#rail{display:flex;flex-wrap:wrap;gap:6px;margin:22px 0}#rail button{font-size:14px}#explain{min-height:108px;padding:16px;background:#f2f6f5}progress{accent-color:#00665b;width:100%}footer{margin-top:18px;font-size:14px}label{cursor:pointer} @media print{article{break-before:page}pre{white-space:pre-wrap}details p{display:block}button,footer,nav{display:none}}
+</style><header id=top><div><small>JAVA MASTERCLASS &nbsp; / &nbsp; 19.2 &nbsp; / &nbsp; SPRING</small><h1>From startup to a trade decision</h1>Java 21 · Spring Boot 3.5 · Servlet MVC · 12 P0 topics · 24 interview questions</div></header><main>
+<section><h2>The interview scenario</h2>A desk submits a symbol and a quantity to <code>POST /checks</code>. The API returns a decision without placing an order. The default maximum is 1,000 units. How would you explain a missing timing metric, a 400 response or a limit that changes between environments?
+<p>Study the three execution paths first. Then read each topic and answer both questions aloud before opening the answers. The Java examples are focused excerpts from the same design. Imports and project setup are omitted.</p><nav><a href="#t12">12 &nbsp; AOP</a><a href="#t13">13 &nbsp; JDK dynamic proxies</a><a href="#t14">14 &nbsp; CGLIB proxies</a><a href="#t15">15 &nbsp; Spring MVC</a><a href="#t16">16 &nbsp; DispatcherServlet</a><a href="#t17">17 &nbsp; REST APIs</a><a href="#t18">18 &nbsp; Spring Boot auto-configuration</a><a href="#t19">19 &nbsp; Conditional annotations</a><a href="#t20">20 &nbsp; Starter dependencies</a><a href="#t21">21 &nbsp; Configuration properties</a><a href="#t22">22 &nbsp; Profiles</a><a href="#t23">23 &nbsp; Validation</a></nav><p id=count></p><progress max=12 value=0></progress></section>
+<section><small>INTERACTIVE TRACE · SIMULATION</small><h2>Follow the execution</h2><select id=mode aria-label="Execution scenario"></select><div id=rail></div><p id=explain aria-live=polite></p><button id=back>← Back</button><button id=play>Play</button><button id=next>Next →</button><button id=reset>Reset</button><p>Choose a scenario or jump to any stage. Compare the last component reached on each path.</p></section><article id=t12><small>19.12 &nbsp; / &nbsp; P0</small><h2>AOP</h2><p>An aspect groups a concern such as timing. In Spring AOP the join point is a method execution, the pointcut selects eligible executions and advice supplies the behavior. An auto-proxy creator can wrap the service during bean processing. At invocation, the proxy runs matching interceptors around the target.</p><pre><code>@Aspect
+@Component
+class CheckTimer {
+    private static final Logger log =
+        LoggerFactory.getLogger(CheckTimer.class);
+
+    @Around(&quot;execution(* desk.Checks.evaluate(..))&quot;)
+    public Object time(ProceedingJoinPoint call) throws Throwable {
+        long start = System.nanoTime();
+        try {
+            return call.proceed();
+        } finally {
+            log.debug(&quot;check took {} ns&quot;, System.nanoTime() - start);
+        }
+    }
+}</code></pre><aside>This timer records elapsed time even when the target throws. It measures the synchronous call. A returned future may still be running. For production metrics use bounded tags and record completion separately.</aside><details><summary>01 &nbsp; When would you use narrower advice?</summary><p>Use @Before for a precondition, @AfterReturning for successful results, @AfterThrowing for exceptions and @After for finally-style cleanup. Use @Around when you need control over invocation or timing across both outcomes.</p></details><details><summary>02 &nbsp; What changes if retry wraps a transaction?</summary><p>With retry outside the transaction interceptor, each attempt can get a fresh transaction when there is no ambient transaction. Reversing the order can leave later attempts inside a rollback-only transaction. Verify advisor order, propagation and whether repeating the operation is safe.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t13><small>19.13 &nbsp; / &nbsp; P0</small><h2>JDK dynamic proxies</h2><p>A generated class implements the exposed interfaces. Its invocation handler receives the proxy, Method and arguments. Spring uses that interception point to invoke an advice chain and usually a target. Inject the interface so the caller remains compatible with both proxy styles.</p><pre><code>// package desk
+public interface Checks {
+    Decision evaluate(Check input);
+}
+
+// Force interface proxies when the target has an interface.
+// application.properties
+spring.aop.proxy-target-class=false
+
+// Diagnostic inside a Spring-managed caller
+AopUtils.isJdkDynamicProxy(checks);
+AopUtils.getTargetClass(checks);</code></pre><aside>A JDK proxy is assignable to Checks. Injecting DeskChecks by concrete type can fail. An implementation-only method cannot be invoked through the exposed Checks interface.</aside><details><summary>03 &nbsp; Can a final implementation be advised?</summary><p>Yes, for calls through a JDK proxy interface. The handler delegates to the target without subclassing the implementation. A final implementation method can also be intercepted this way.</p></details><details><summary>04 &nbsp; Does false guarantee JDK proxying?</summary><p>No. A target without a suitable interface generally requires class proxying. Explicit proxy configuration can also force class proxies. Inspect the actual injected reference.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t14><small>19.14 &nbsp; / &nbsp; P0</small><h2>CGLIB proxies</h2><p>Spring generates a subclass that intercepts overridable methods. Boot 3.5 AOP auto-configuration defaults to class proxies. Plain Spring generally favors JDK proxies when suitable interfaces exist. Both styles rely on calls entering the proxy.</p><pre><code>@Service
+class DeskChecks implements Checks {
+    private final Limits limits;
+    DeskChecks(Limits limits) { this.limits = limits; }
+
+    public Decision evaluate(Check c) {
+        return new Decision(c.quantity() &lt;= limits.maxQuantity());
+    }
+
+    public Decision preview(Check c) {
+        return this.evaluate(c); // bypasses evaluate advice
+    }
+}</code></pre><aside>A final class blocks subclass creation. Final and private methods cannot be overridden. An unadvised call on a final method of a class proxy may even read uninitialized proxy fields.</aside><details><summary>05 &nbsp; Why is preview missing an evaluate metric?</summary><p>The proxy delegates preview to the target. The target calls evaluate on itself. Move preview into a separate bean that injects Checks, then test that the timing advice runs once.</p></details><details><summary>06 &nbsp; Would switching to CGLIB fix @Transactional self-invocation?</summary><p>No. An internal call cannot start its own REQUIRES_NEW transaction through proxy advice. It may still participate in an existing transaction. AspectJ weaving has different interception semantics.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t15><small>19.15 &nbsp; / &nbsp; P0</small><h2>Spring MVC</h2><p>Servlet MVC maps HTTP requests to handlers. Argument resolvers assemble Java arguments, message converters read or write bodies, and return value handlers decide what to do with a method result. @RestController combines @Controller and @ResponseBody.</p><pre><code>@RestController
+@RequestMapping(&quot;/checks&quot;)
+class CheckController {
+    private final Checks checks;
+    CheckController(Checks checks) { this.checks = checks; }
+
+    @PostMapping(consumes = &quot;application/json&quot;,
+                 produces = &quot;application/json&quot;)
+    Decision check(@Valid @RequestBody Check body) {
+        return checks.evaluate(body);
+    }
+}</code></pre><aside>A singleton controller serves concurrent callers. Keep request data in parameters or local variables. A mutable field such as lastSymbol can leak data between requests.</aside><details><summary>07 &nbsp; Why might a String become a view name?</summary><p>A plain @Controller can route a String to view resolution. @ResponseBody sends it through an HTTP message converter. ResponseEntity also allows explicit control of headers and status.</p></details><details><summary>08 &nbsp; Filter, interceptor or aspect?</summary><p>A servlet filter wraps the servlet chain. A HandlerInterceptor has access to the selected MVC handler. A service aspect can cover calls from HTTP and batch jobs when they enter the same proxy.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t16><small>19.16 &nbsp; / &nbsp; P0</small><h2>DispatcherServlet</h2><p>The front controller coordinates a dispatch. HandlerMapping selects a handler and interceptors. A compatible HandlerAdapter knows how to invoke that handler. For annotated controllers the adapter resolves arguments, invokes the method and processes its return value.</p><pre><code>// Successful synchronous request, simplified
+filters → DispatcherServlet
+  HandlerMapping → HandlerExecutionChain
+  HandlerAdapter selected → preHandle
+  adapter → read JSON → validate → controller
+  controller → service proxy → target
+  adapter → write JSON → postHandle
+  afterCompletion → filters unwind</code></pre><aside>If invocation fails, the servlet can delegate to HandlerExceptionResolver implementations. A failure in an upstream filter may never enter MVC. With a response body, postHandle can be too late to change the serialized payload.</aside><details><summary>09 &nbsp; Why was preHandle logged but the controller breakpoint missed?</summary><p>Argument resolution happens after preHandle. Check deserialization and validation errors, then check whether an interceptor returned false. A correctly mapped URL does not guarantee method invocation.</p></details><details><summary>10 &nbsp; How would you isolate a 405 from a 415?</summary><p>For 405 inspect the HTTP verb and Allow header. For 415 check Content-Type, consumes and available readers. A mismatch between Accept and available representations can instead produce 406.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t17><small>19.17 &nbsp; / &nbsp; P0</small><h2>REST APIs</h2><p>Model a check as a computation. A positive quantity above the configured limit is valid input with a negative decision. Zero violates the request contract. Distinguishing these cases keeps business outcomes out of transport error metrics.</p><pre><code>record Decision(boolean allowed) {}
+
+POST /checks
+Content-Type: application/json
+Accept: application/json
+
+{&quot;symbol&quot;:&quot;ABC&quot;,&quot;quantity&quot;:1200}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{&quot;allowed&quot;:false}</code></pre><aside>This endpoint creates no persistent resource. For a new stored order, a synchronous creation can return 201 with Location. For deferred work use 202 and a way to check progress.</aside><details><summary>11 &nbsp; How would you handle retries for actual order creation?</summary><p>Scope an idempotency key to the caller and operation. Atomically reserve it with a payload fingerprint and persist the outcome with the order. Replay the original result for matching requests and reject conflicting reuse. Define behavior for pending requests and key expiry.</p></details><details><summary>12 &nbsp; Is PUT always safe?</summary><p>PUT is idempotent by HTTP semantics but can modify state. Repetition has the same intended effect, even if response codes or logs change. A conditional update using If-Match can protect against overwriting a newer version.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t18><small>19.18 &nbsp; / &nbsp; P0</small><h2>Spring Boot auto-configuration</h2><p>@SpringBootApplication combines application configuration, component scanning and auto-configuration enablement. Boot imports candidates listed in metadata and evaluates conditions against the classpath, environment and bean definitions. User definitions give conditional defaults a chance to back off.</p><pre><code>@SpringBootApplication
+@EnableConfigurationProperties(Limits.class)
+public class DeskApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(DeskApplication.class, args);
+    }
+}
+
+// In a separate optional library, outside application scanning
+@AutoConfiguration
+public class DeskAutoConfiguration {
+    @Bean
+    @ConditionalOnMissingBean(Checks.class)
+    Checks fallback(Limits limits) {
+        return new DeskChecks(limits);
+    }
+}</code></pre><aside>For this illustration the library must have access to the shared types and the app registers Limits. List the fully qualified configuration class on its own line in META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports. The scanned DeskChecks service makes this fallback unnecessary.</aside><details><summary>13 &nbsp; How do you diagnose a missing auto-configured bean?</summary><p>Start with --debug and inspect the conditions evaluation report. Find the candidate, check exclusion, missing classes, property values and existing beans. If it matched, inspect creation failures and injection qualifiers separately.</p></details><details><summary>14 &nbsp; Does component scanning discover every auto-configuration?</summary><p>Boot imports published candidates independently of the application scan root. Keep library auto-configurations outside ordinary scanning to avoid early registration and unpredictable backoff.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t19><small>19.19 &nbsp; / &nbsp; P0</small><h2>Conditional annotations</h2><p>Conditions decide which definitions participate in a context. @ConditionalOnClass checks type availability, @ConditionalOnBean checks registered definitions, and @ConditionalOnMissingBean supplies a default. A property condition can select a feature at startup.</p><pre><code>// Add to CheckTimer to make timing opt-in
+@ConditionalOnProperty(prefix = &quot;desk.timing&quot;,
+    name = &quot;enabled&quot;, havingValue = &quot;true&quot;,
+    matchIfMissing = false)
+
+// application.properties
+desk.timing.enabled=true</code></pre><aside>In this variant, missing or false means no timer bean. Changing a property in a file after startup does not automatically rebuild the context. The trace assumes timing is enabled.</aside><details><summary>15 &nbsp; Why put a missing-bean condition in auto-configuration?</summary><p>It sees definitions processed so far. User beans should be visible first. Order dependent auto-configurations explicitly and declare informative bean return types so type checks can succeed.</p></details><details><summary>16 &nbsp; How would you test the fallback?</summary><p>Use ApplicationContextRunner with AutoConfigurations.of(DeskAutoConfiguration.class) and a Limits bean. Assert a single Checks bean. Repeat with a user Checks instance and assert identity. Test the timer separately with missing, false and true settings.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t20><small>19.20 &nbsp; / &nbsp; P0</small><h2>Starter dependencies</h2><p>A starter groups dependencies. Dependency management supplies compatible versions. Auto-configuration reacts to the resulting classpath. For this Boot 3.5 example use a matching parent or BOM and add the following artifacts under org.springframework.boot.</p><pre><code>spring-boot-starter-web          // Servlet MVC and JSON
+spring-boot-starter-validation   // Bean Validation provider
+spring-boot-starter-aop          // Spring AOP and AspectJ support
+spring-boot-starter-test         // test scope
+
+mvn dependency:tree
+mvn help:effective-pom</code></pre><aside>These are Boot 3.5 artifact names. A BOM manages versions without adding libraries. The Boot Maven plugin handles tasks such as repackaging an executable archive.</aside><details><summary>17 &nbsp; Why did adding one dependency change startup?</summary><p>A transitive class may satisfy an auto-configuration condition. Compare dependency trees and condition reports from both builds before excluding anything.</p></details><details><summary>18 &nbsp; Does adding the AOP starter enable AspectJ weaving?</summary><p>Spring can interpret @AspectJ-style annotations using proxies. Compile-time or load-time weaving needs separate setup. Test self-invocation explicitly if weaving is part of your design.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t21><small>19.21 &nbsp; / &nbsp; P0</small><h2>Configuration properties</h2><p>Bind related keys into a typed object and inject it. A record with a single canonical constructor supports constructor binding. @EnableConfigurationProperties on the application registers it. @Validated requests validation during binding.</p><pre><code>@Validated
+@ConfigurationProperties(prefix = &quot;desk.limits&quot;)
+public record Limits(@Min(1) int maxQuantity) {}
+
+// application.properties
+desk.limits.max-quantity=1000
+
+// OS environment equivalent
+DESK_LIMITS_MAXQUANTITY=1800</code></pre><aside>Relaxed binding maps max-quantity to maxQuantity. For an environment variable, replace dots with underscores, remove dashes and uppercase. A zero maximum fails validation when this bean is created.</aside><details><summary>19 &nbsp; When would you choose @Value?</summary><p>For a single expression or isolated value. A configuration group benefits from one typed contract, conversion, validation and a clear place to document defaults.</p></details><details><summary>20 &nbsp; Which value wins if the file says 1000, the environment says 1800 and the command line says 2000?</summary><p>With standard Boot settings, --desk.limits.max-quantity=2000 wins among these three. Check higher-priority test overrides or disabled command-line properties if observed behavior differs.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t22><small>19.22 &nbsp; / &nbsp; P0</small><h2>Profiles</h2><p>Profiles select environment-specific beans or configuration documents. Multiple profiles can be active together. Build one artifact and select its settings at deployment. Use explicit properties for independently controlled features.</p><pre><code># application.properties
+desk.limits.max-quantity=1000
+
+# application-uat.properties
+desk.limits.max-quantity=500
+
+# launch with the UAT profile
+java -jar desk.jar --spring.profiles.active=uat
+
+// Alternative bean selection in Java
+@Bean
+@Profile(&quot;uat &amp; !prod&quot;)
+DemoFeed demoFeed() { return new DemoFeed(); }</code></pre><aside>Assume both files share a location and no higher-priority overrides. Quantity 750 passes with the base file and fails the UAT limit. With uat and prod both active the demo bean is excluded.</aside><details><summary>21 &nbsp; Can application-uat.properties activate uat itself?</summary><p>Declare spring.profiles.active in a non-profile-specific document or supply it externally. Boot disallows that property in profile-specific or on-profile activated documents.</p></details><details><summary>22 &nbsp; Why might the UAT file appear ignored?</summary><p>Confirm active profiles, spelling, search locations and property source precedence. At the same location a later active profile can override an earlier one. An environment variable may override both.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><article id=t23><small>19.23 &nbsp; / &nbsp; P0</small><h2>Validation</h2><p>Use jakarta.validation constraints for the input contract. @Valid on the request body triggers validation after JSON decoding. Use @Valid on nested fields to cascade and @NotNull separately when the nested reference itself is required. Keep changing business limits in the service.</p><pre><code>public record Check(
+    @NotBlank @Size(max = 12) String symbol,
+    @NotNull @Positive Integer quantity
+) {}
+
+// MockMvc in a configured test with static imports
+mvc.perform(post(&quot;/checks&quot;).contentType(&quot;application/json&quot;)
+    .content(&quot;&quot;&quot;
+        {&quot;symbol&quot;:&quot;ABC&quot;,&quot;quantity&quot;:0}
+        &quot;&quot;&quot;))
+    .andExpect(status().isBadRequest());</code></pre><aside>@Positive accepts null, so the boxed quantity also needs @NotNull. Malformed JSON typically raises HttpMessageNotReadableException before validation. In this controller invalid fields normally raise MethodArgumentNotValidException.</aside><details><summary>23 &nbsp; When does HandlerMethodValidationException appear?</summary><p>In Spring MVC 6.1+ built-in method validation, direct constraints such as @Min on a request parameter can trigger validation across the method, including nested @Valid arguments. Input violations normally produce 400 and return-value violations 500. Class-level @Validated can select AOP method validation instead.</p></details><details><summary>24 &nbsp; Which tests prove the boundaries?</summary><p>With a 1000 limit, assert 400 for a blank symbol, missing quantity or zero and verify no service invocation. Assert 200 and allowed=true at 1000, then 200 and allowed=false at 1001. Separately assert context startup fails for a zero configured maximum.</p></details><footer><label><input type=checkbox> I can explain this</label> &nbsp; · &nbsp; <a href=#top>Topic index ↑</a></footer></article><section><h2>Final interview drill</h2><p>Two pods return different decisions for quantity 750. Only one emits timing logs. Both return 200. Explain how to investigate without changing production data.</p>
+<details><summary>Reveal a lead-level response</summary><p>Correlate each request to a pod and build. Compare effective limits and their property sources, including active profiles. A 500-unit UAT limit explains a denial while 1,000 allows it. Check timing independently. Confirm the logging level, timer condition, proxy type, matching pointcut and actual caller. A missing debug log alone cannot prove the aspect was skipped. Reproduce with a profile test and a call through an injected Checks bean.</p></details></section><section><h2>Spring reference reading</h2><a href="https://docs.spring.io/spring-framework/reference/core/aop/proxying.html">Proxy mechanics</a> &nbsp; <a href="https://docs.spring.io/spring-boot/3.5/reference/features/aop.html">Boot AOP defaults</a> &nbsp; <a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/sequence.html">DispatcherServlet processing</a> &nbsp; <a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html">MVC validation</a> &nbsp; <a href="https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html">Auto-configuration and conditions</a> &nbsp; <a href="https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html">Property binding</a> &nbsp; <a href="https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html">Profiles</a> &nbsp; <a href="https://docs.spring.io/spring-boot/3.5/reference/using/build-systems.html">Build systems</a> &nbsp; </section></main><script>
+const $=id=>document.getElementById(id), modes={
+'Startup · user bean present':['Classpath|Web, validation and AOP starters supply libraries.','Environment|The UAT file overrides 1,000 with 500. No external override is present.','Definitions|Scanning finds DeskChecks. The optional default Checks bean backs off.','Binding|Limits receives 500 and satisfies @Min(1).','Proxy|With timing enabled, Spring wraps the matching service. The controller receives its proxy.'],
+'Startup · invalid maximum':['Environment|A command-line override supplies zero.','Binding|The binder converts the text to int successfully.','Startup fails|@Min(1) rejects zero during Limits creation. The application cannot finish starting.'],
+'Request · 1,200 units':['DispatcherServlet|POST /checks arrives with JSON and a supported Accept header.','Mapping|The handler mapping finds CheckController.check.','Adapter|The adapter resolves @RequestBody and reads the JSON.','Validation|ABC and 1200 pass the structural constraints.','Proxy|The controller calls Checks.evaluate. The timer starts.','Service|1200 exceeds the base limit of 1000. The service returns false and the timer finishes.','200 OK|The message converter writes {"allowed":false}.'],
+'Request · zero units':['Mapping|The servlet selects the same controller and adapter.','Decode|Zero is a valid JSON number and fits Integer.','Validation|@Positive rejects zero. The method body never runs.','400 Bad Request|MVC resolves the input error. No service timing event is expected.'],
+'Proxy · internal call':['Caller|A caller holding a class proxy invokes preview.','Target|The evaluate-only pointcut does not match preview.','Self-call|The target invokes this.evaluate directly.','No metric|The decision returns without entering evaluate advice.'],
+'Proxy · extracted caller':['Preview bean|A separate bean receives Checks through injection.','Proxy|The caller invokes evaluate on the injected reference.','Advice|The timer starts and calls proceed once.','Target|DeskChecks evaluates the quantity.','Advice exits|The finally block logs elapsed time before returning the decision.']
+};
+let i=0,timer,steps;
+for(const name of Object.keys(modes))$('mode').add(new Option(name,name));
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function show(k){i=k;$('rail').replaceChildren();steps.forEach((x,j)=>{let b=document.createElement('button');b.textContent=(j+1)+' '+x.split('|')[0];b.className=j===i?'active':'';b.onclick=()=>{stop();show(j)};$('rail').append(b)});$('explain').textContent=steps[i].split('|')[1];$('back').disabled=!i;$('next').disabled=i===steps.length-1;if($('next').disabled)stop()}
+$('mode').onchange=()=>{stop();steps=modes[$('mode').value];show(0)};$('mode').onchange();
+$('play').onclick=()=>{if(timer)return stop();if($('next').disabled)show(0);$('play').textContent='Pause';timer=setInterval(()=>show(i+1),2700)};
+for(let [id,d] of [['back',-1],['next',1],['reset',0]])$(id).onclick=()=>{stop();show(d?i+d:0)};
+const boxes=[...document.querySelectorAll('input')];function count(){let n=boxes.filter(x=>x.checked).length;$('count').textContent=n+' of 12 topics reviewed';document.querySelector('progress').value=n}
+boxes.forEach((x,j)=>{try{x.checked=localStorage['spring192-'+j]==='1'}catch{}x.onchange=()=>{count();try{localStorage['spring192-'+j]=+x.checked}catch{}}});count()
+</script></html>

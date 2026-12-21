@@ -1,0 +1,64 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>13.3 · Inside the heap</title>
+<style>
+body{background:#081729;color:#edf5ff;font:17px/1.55 system-ui;margin:5% auto;width:min(92%,880px)}small,summary{color:#65e2cd}h1{font-size:clamp(32px,6vw,54px);letter-spacing:-2px;margin:8px 0}button,select{font:inherit;color:inherit;background:#203852;border:0;padding:9px 13px;border-radius:9px;cursor:pointer;margin:3px}button:hover,button.active,#play{background:#65e2cd;color:#082431}section{background:#10253b;border-radius:18px;padding:4%;margin:20px 0}#board{height:205px;position:relative;background:repeating-linear-gradient(90deg,#091c30 0 calc(12.5% - 2px),transparent 0 12.5%);border-radius:10px}b{position:absolute;width:11%;height:48px;display:grid;place-items:center;border-radius:8px;background:#91baff;color:#071729;transition:all .7s}b.live{background:#65e2cd}b.dead{background:#ffab86}i{position:absolute;background:#10253b;width:100%;font:14px/30px monospace;color:#bfd2e6}p{min-height:3em}progress{width:100%;accent-color:#65e2cd}summary{cursor:pointer}details{padding:12px 0;border-bottom:1px solid #324458}
+</style>
+<small>JAVA MASTERCLASS　 /　 13.3　 /　 HOTSPOT</small><h1>Inside the heap</h1>
+<nav></nav><section><small id="phase"></small><h2 id="headline"></h2>
+<div id="board"><i id="toprow"></i><i id="bottomrow" style="top:100px"></i></div>
+<p id="caption" aria-live="polite"></p><progress></progress>
+<button id="prev">← Back</button><button id="play">Play</button><button id="next">Next →</button><select aria-label="Speed" id="speed"><option value="3300">1×</option><option value="6500">0.5×</option><option value="1800">2×</option></select>
+</section>
+Blue = allocated or unvisited · Mint = live or protected · Peach = garbage identified in this example. Each letter is an object identity. Positions are schematic, with movement slowed for study.
+<h2>Interview checkpoints</h2>
+<details><summary>Can an unreachable object survive marking?</summary>Yes. In the concurrent example, B was reachable at the snapshot. The deletion barrier preserves it for this cycle. A later cycle can recover that floating garbage.</details>
+<details><summary>Why can evacuation fail with free heap space?</summary>Copying needs destination capacity while the source is still occupied. Check available regions, survivor volume, promotion and concurrent allocation. A large G1 allocation separately needs contiguous regions.</details>
+<details><summary>Does every collector perform all five scenes in order?</summary>No. These are independent mechanisms. G1 normally compacts by evacuation during pauses. Sliding compaction illustrates a different strategy. ZGC and Shenandoah can relocate while application threads run.</details>
+<script>
+const scenes=[
+['Allocation','Eden · thread-local buffer','Eden · new buffer','Application running',[
+['Reserve a TLAB','','The thread owns four slots in Eden. Its allocation pointer starts at slot 0.'],
+['Allocate a request','A0','A fits. The fast path advances the pointer to slot 1.'],
+['Create temporary values','A0 B1 C2 D3','B, C and D fill the remaining slots. This model uses equal sizes.'],
+['Refill the buffer','A0 B1 C2 D3 E8','E needs more room. Here a refill succeeds without a collection.']]],
+['Marking','Root → A → B → C','Isolated cycle · D ↔ E','Tracing model',[
+['Start at a root','A0 B3 C6 D9 E13','A stack reference keeps A reachable. D and E point only to one another.'],
+['Discover A','A0+ B3 C6 D9 E13','Record A and schedule its outgoing references for scanning.'],
+['Follow A → B','A0+ B3+ C6 D9 E13','Scan A. Its field leads to B.'],
+['Follow B → C','A0+ B3+ C6+ D9 E13','C has no outgoing edges. No more reachable objects remain to scan.'],
+['Identify garbage','A0+ B3+ C6+ D9- E13-','The cycle is unreachable. Marking alone has not freed its storage.']]],
+['Evacuation','G1 · collection set','Survivor left / old right','Application paused',[
+['Find survivors','A0+ B1- C3+ D5- E7+','Roots and incoming references lead to A, C and E. B and D are dead.'],
+['Copy young survivors','A8+ B1- C9+ D5- E7+','A and C move to survivor space. Forwarding information identifies each copy.'],
+['Promote E','A8+ B1- C9+ D5- E14+','E meets the promotion threshold. References are repaired to point at the copies.'],
+['Release source regions','A8+ C9+ E14+','After successful evacuation the source regions are reusable as a whole.']]],
+['Compaction','Sliding compaction · one space','Lower row unused','Application paused',[
+['Mark live objects','A0+ B1- C3+ D4- E6+ F7+','Live objects are separated by holes and dead objects.'],
+['Plan destinations','A0+ C3+ E6+ F7+','Hide dead objects for clarity. Compute destinations 0, 1, 2 and 3 and adjust references.'],
+['Slide toward the start','A0+ C1+ E2+ F3+','The live objects occupy one contiguous prefix. Four slots are now available at the end.']]],
+['Concurrent GC','G1 · initial graph A → B → C','New allocation during marking','G1 snapshot at the beginning',[
+['Pause · establish snapshot','A0 B3 C6 D7','A is rooted. D is already unreachable. Initial marking accompanies a young pause.'],
+['Running · trace A','A0+ B3 C6 D7','A has been discovered. The marker has yet to scan its field.'],
+['Running · remove A → B','A0+ B3 C6 D7 E9+','The application clears A.child. The SATB pre-barrier logs B before the overwrite. New E is implicitly live for this mark.'],
+['Running · drain the log','A0+ B3+ C6+ D7 E9+','The marker processes B and follows B → C. Both are protected despite losing their root path.'],
+['Pause · remark','A0+ B3+ C6+ D7- E9+','Finish outstanding marking work. D is dead. B and C are floating garbage.'],
+['Later mixed pause · evacuate','A8+ B11+ C12+ E9+','Assume the old source region is selected and the protected objects are copied. A future mark can discover that B and C are dead.']]]]
+const el=id=>document.getElementById(id)
+let s=0,f=0,t
+const nodes=Array.from('ABCDEF',c=>{let n=document.createElement('b');n.textContent=c;el('board').append(n);return n})
+function draw(){
+let [,a,b,p,frames]=scenes[s], [title,map,msg]=frames[f]
+el('toprow').textContent=a;el('bottomrow').textContent=b;el('phase').textContent=p+' • '+(f+1)+' / '+frames.length;el('headline').textContent=title;el('caption').textContent=msg
+document.querySelector('progress').value=(f+1)/frames.length
+nodes.forEach(n=>{let m=map.match(new RegExp(n.textContent+'([0-9]+)([+-]?)'));n.style.opacity=m?1:0;if(m){n.style.left=(.7+m[1]%8*12.5)+'%';n.style.top=m[1]<8?'41px':'141px';n.className=m[2]=='+'?'live':m[2]?'dead':''}})
+document.querySelectorAll('nav button').forEach((n,i)=>n.classList.toggle('active',i==s))
+if(f==frames.length-1)stopPlay()
+}
+function stopPlay(){clearInterval(t);t=null;el('play').textContent='Play'}
+function run(){if(f==scenes[s][4].length-1){f=0;draw()}el('play').textContent='Pause';t=setInterval(()=>{f++;draw()},+el('speed').value)}
+scenes.forEach(([label],i)=>{let n=document.createElement('button');n.textContent=label;n.onclick=()=>{stopPlay();s=i;f=0;draw();run()};document.querySelector('nav').append(n)})
+el('play').onclick=()=>t?stopPlay():run()
+el('speed').onchange=()=>{if(t){stopPlay();run()}}
+el('prev').onclick=()=>{stopPlay();f=Math.max(0,f-1);draw()}
+el('next').onclick=()=>{stopPlay();f=Math.min(scenes[s][4].length-1,f+1);draw()}
+draw()
+</script>
