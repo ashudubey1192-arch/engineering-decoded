@@ -1,0 +1,158 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>18.2 · Transaction isolation</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f5f5ef;color:#142f36;font:17px/1.6 system-ui;max-width:1000px;padding:4vw}h1,h2{line-height:1.13;letter-spacing:-.04em;margin:12px 0 20px}h1{font-size:clamp(36px,6vw,66px)}small,a{color:#087563;font-weight:700}small{letter-spacing:.12em}nav{display:flex;gap:20px;flex-wrap:wrap}article,section{margin:24px 0;background:white;border:1px solid #dce3df;border-radius:18px;padding:clamp(16px,4vw,38px)}section,pre{background:#102f38;color:white}section small{color:#a4e8cf}aside{background:#e6f5ef;border-left:4px solid #18816f;padding:16px;margin:20px 0}summary{cursor:pointer;font-weight:600;margin:8px 0}details{padding:8px 0;border-top:1px solid #d7e2df}button,select{font:inherit;border:none;border-radius:8px;padding:8px 12px;margin:4px 2px;cursor:pointer;max-width:100%}button{background:#a4e8cf}button:disabled{opacity:.45}progress{width:100%;accent-color:#8be4cb}#trace{min-height:255px}#trace div{border-left:3px solid #7fdcbd;padding:6px 12px;margin:6px 0;background:#224851;animation:appear .35s}#trace .b{margin-left:12%;border-color:#fac17f}#trace div:last-child{color:#fcdb99} @keyframes appear{from{opacity:.3;transform:translateY(6px)}}pre,.scroll{overflow:auto}pre{padding:18px;font-size:14px;border-radius:10px}table{border-collapse:collapse;width:100%;font-size:15px}td,th{padding:10px;text-align:left;border-bottom:1px solid #ddd}th{background:#e6f5ef}@media print{details>*{display:block}pre{white-space:pre-wrap}section{display:none}}
+</style>
+<small>JAVA INTERVIEW MASTERCLASS　 /　 18.2</small>
+<h1>Can both transactions commit?</h1>
+<p>Two approvers are online. Each may leave only if someone else stays. Predict the outcome at Repeatable Read, then replay at Serializable.</p>
+<nav><a href="#lab">Replay a race</a><a href="#matrix">Isolation matrix</a><a href="#t13">8 topics · 24 questions</a><a href="#sql">SQL &amp; Java lab</a></nav>
+<section id=lab><small>POSTGRESQL　 /　 SIMULATED SESSIONS</small><h2>Follow the commits</h2>
+<select aria-label="Scenario" id=sc><option>Write skew</option><option>Lost update</option><option>Non-repeatable read</option><option>Phantom read</option><option>Dirty read attempt</option><option>MVCC visibility</option></select>
+<select aria-label="Isolation level" id=iso><option>Read Uncommitted</option><option>Read Committed</option><option selected>Repeatable Read</option><option>Serializable</option></select>
+<p id=initial></p><progress id=bar></progress><div id=trace aria-live=polite></div>
+<button id=reset>Reset</button><button id=back>Back</button><button id=play>Play</button><button id=next>Next →</button> <span id=pos></span>
+<p>Each session uses one explicit transaction. The Serializable example shows one possible abort order. The database chooses the victim and may report failure earlier.</p></section>
+<article id=matrix><small>18.14　 /　 REFERENCE</small><h2>Which reads can change?</h2>
+<p>Each cell shows whether the anomaly is possible under the SQL minimum → PostgreSQL. These are repeated ordinary reads within one transaction.</p>
+<div class=scroll><table><tr><th>Isolation</th><th>Dirty</th><th>Non-repeatable</th><th>Phantom</th></tr>
+<tr><td>Read Uncommitted</td><td>Yes → No</td><td>Yes → Yes</td><td>Yes → Yes</td></tr>
+<tr><td>Read Committed</td><td>No → No</td><td>Yes → Yes</td><td>Yes → Yes</td></tr>
+<tr><td>Repeatable Read</td><td>No → No</td><td>No → No</td><td>Yes → No</td></tr>
+<tr><td>Serializable</td><td>No → No</td><td>No → No</td><td>No → No</td></tr></table></div>
+<p>PostgreSQL defaults to Read Committed. The three read anomalies alone cannot distinguish its Repeatable Read from Serializable. Ask whether a pair of decisions can break a rule even though neither reader sees a changing result.</p></article>
+<article id="t13"><small>18.13　 /　 P0</small><h2>ACID</h2><strong>A transfer debits ₹200 and then fails before crediting the recipient. What survives?</strong><p>Atomicity gives the two writes one outcome. Consistency means a correct transaction preserves declared constraints and business rules. Isolation governs what concurrent transactions can observe or jointly commit. Durability means an acknowledged commit survives a crash under the configured durability guarantees.</p><aside>With balances 500 and 100, the total must stay 600. A CHECK on each balance can forbid negative funds while still allowing an erroneous debit with no credit. Check both update counts and roll back on any failure. Use one connection and turn off auto-commit.</aside><details><summary>Can rollback unsend an email?</summary>No. Persist an outbox record alongside the transfer and have an idempotent consumer deliver it.</details><details><summary>What if commit times out?</summary>The outcome may be unknown. Look up a unique transfer ID before replaying. A timeout alone does not prove rollback.</details><details><summary>Why does PostgreSQL use WAL?</summary>With normal synchronous local durability, the commit log record reaches durable storage before acknowledgement. Recovery can replay changes whose data pages were still in memory.</details></article><article id="t14"><small>18.14　 /　 P0</small><h2>Transaction isolation levels</h2><strong>Which isolation level would you choose for a multi-query reconciliation report?</strong><p>Read Committed gives each ordinary SELECT a new snapshot. Repeatable Read fixes a snapshot at the first snapshot-taking statement, allowing the transaction to see its own writes. Serializable also checks whether committed transactions could have run in some serial order.</p><aside>For a consistent report, keep all queries in one short read-only Repeatable Read transaction. If workers also make cross-row decisions, use Serializable across those decision paths or enforce the rule directly. Stronger isolation can cost retries.</aside><details><summary>Does BEGIN freeze the PostgreSQL snapshot?</summary>BEGIN alone does not. If another session commits before your first data query, that change can be in the snapshot.</details><details><summary>Does Serializable run one worker at a time?</summary>No. PostgreSQL tracks read/write dependencies and can cancel a transaction when concurrent execution risks a serialization anomaly.</details><details><summary>How do you set JDBC isolation?</summary>Call setTransactionIsolation before starting work. Changing it mid-transaction is implementation-defined. Disable auto-commit to group statements.</details></article><article id="t15"><small>18.15　 /　 P1</small><h2>Dirty reads</h2><strong>A trader sees a price of 120 that later rolls back. Was 120 ever committed?</strong><p>A dirty read consumes another transaction’s uncommitted write. Even if the writer eventually commits, reading it before commit was dirty. An action taken from that value can outlive the rollback.</p><aside>A changes 100 to 120 without committing. B reads 100 in PostgreSQL at every supported isolation level. A rolls back. A hypothetical dirty reader would have acted on 120.</aside><details><summary>Can I demonstrate a dirty read with PostgreSQL READ UNCOMMITTED?</summary>No. PostgreSQL treats that request as Read Committed.</details><details><summary>Can A see its own pending update?</summary>Yes. Reading your own write is expected transaction behavior.</details><details><summary>Is stale replica data dirty?</summary>A lagging replica can show an older committed state. That is a freshness issue.</details></article><article id="t16"><small>18.16　 /　 P1</small><h2>Non-repeatable reads</h2><strong>How can the same account query return 100 and then 130 in one transaction?</strong><p>B commits an update or deletion between A’s two reads of the same row. Under statement snapshots, both answers can be individually correct but disagree.</p><aside>A reads 100. B adds 30 and commits. A rereads 130 at Read Committed or 100 at PostgreSQL Repeatable Read. A report built from multiple queries can mix points in time.</aside><details><summary>Will a single ordinary SELECT change snapshots halfway through?</summary>At PostgreSQL Read Committed, the statement keeps its snapshot for ordinary table reads.</details><details><summary>Does auto-commit affect the demonstration?</summary>Yes. Separate auto-committed SELECTs use different transactions even when the configured level is Repeatable Read.</details><details><summary>How could you simplify the report?</summary>Combine related aggregates into one ordinary SELECT when feasible so they share one snapshot.</details></article><article id="t17"><small>18.17　 /　 P1</small><h2>Phantom reads</h2><strong>Why did the second query for open trades include a new trade ID?</strong><p>A phantom is a change in the set of rows satisfying a repeated predicate due to another transaction’s commit. An insert, deletion or change of status can alter membership.</p><aside>A finds IDs 7 and 9. B inserts open trade 12 and commits. A now sees 7, 9, 12 at Read Committed. PostgreSQL Repeatable Read retains 7, 9. Compare IDs because equal counts can hide a swap.</aside><details><summary>Does SELECT FOR UPDATE protect an empty result in PostgreSQL?</summary>It locks no matching rows. A concurrent insert can still satisfy the predicate. Consider a unique constraint, a guard row or Serializable.</details><details><summary>Why do some tables show phantoms under Repeatable Read?</summary>The SQL minimum permits them. PostgreSQL provides a stronger snapshot guarantee.</details><details><summary>Can a stable count enforce capacity?</summary>No. Two workers can each read nine reservations and insert a different tenth booking. Serialize the capacity decision.</details></article><article id="t18"><small>18.18　 /　 P1</small><h2>Lost updates</h2><strong>Two workers add 10 and 20 to 100. Why is the final value 120?</strong><p>Both read 100 into Java. A writes 110 and commits. B writes its precomputed 120, overwriting A’s increment. Row locking at write time cannot fix a value calculated from an earlier stale read.</p><aside>For relative changes, perform arithmetic in SQL. For an edit based on a specific revision, include the expected version in WHERE and increment it atomically. Zero affected rows means the expected row did not match. Reload and resolve the conflict.</aside><details><summary>Why is balance = balance + ? safer?</summary>At PostgreSQL Read Committed a competing updater waits if necessary, rechecks the predicate and applies the expression to the current row version.</details><details><summary>What happens at PostgreSQL Repeatable Read?</summary>If B already took its snapshot and A committed a conflicting update, B’s attempt to update that row can fail with 40001. Restart the transaction.</details><details><summary>Will synchronized protect four service instances?</summary>A JVM monitor only coordinates threads sharing that monitor. Put the concurrency check in the shared database.</details></article><article id="t19"><small>18.19　 /　 P2</small><h2>Write skew</h2><strong>Two approvers each see a colleague online. How can both sign out?</strong><p>Both read a shared condition and update different rows. Each decision is valid in its snapshot. Together they violate the rule that at least one approver must remain. In either serial order the second person would stay.</p><aside>A reads B’s active flag before B changes it. B reads A’s flag before A changes it. These opposing dependencies form a cycle. PostgreSQL Repeatable Read permits both commits. Serializable can reject one with SQLSTATE 40001.</aside><details><summary>Would a version field on each approver solve this?</summary>No. Each writer changes a different version. A shared roster version checked and advanced by every writer can force a conflict.</details><details><summary>How would you use a guard row?</summary>At Read Committed lock the same existing roster row first. Then recount in a separate statement with a fresh snapshot. All relevant writers must follow the protocol.</details><details><summary>What should the failed worker retry?</summary>Roll back, start a fresh transaction, reread the roster and reconsider the decision. If one remains, refuse sign-out. Bound attempts and use jitter outside the transaction.</details></article><article id="t20"><small>18.20　 /　 P1</small><h2>MVCC</h2><strong>How can an ordinary reader see 100 while a writer has changed the value to 130?</strong><p>Multi-version concurrency control keeps row versions. PostgreSQL UPDATE creates a new tuple and marks the prior version as updated. Snapshot visibility uses transaction state and metadata such as xmin and xmax. A snapshot is a visibility rule, not a copy of the database.</p><aside>An older snapshot still selects the prior version after the writer commits. A fresh snapshot selects the new version. Once no relevant snapshot needs the old version, pruning or VACUUM can reclaim space for reuse.</aside><details><summary>Does MVCC eliminate locks?</summary>No. Writers targeting the same row can wait for each other. Ordinary reads generally coexist with writes, but conflicting schema locks can still block them.</details><details><summary>Why monitor long transactions?</summary>An old snapshot can delay cleanup, increasing dead tuples and scan costs. Inspect pg_stat_activity, backend_xmin and transaction age alongside vacuum statistics.</details><details><summary>Is xmax always a deletion marker?</summary>No. It can also encode row locking information. Interpreting visibility requires more than comparing two transaction IDs.</details></article>
+<article id=sql><small>WORKSHOP　 /　 TWO SQL SESSIONS</small><h2>Recover the missing 10</h2>
+<p>Use a disposable database. Run setup once with auto-commit on. Send each numbered statement to the indicated session in order.</p>
+<pre>CREATE TABLE lab_balance (id int PRIMARY KEY,
+  amount int NOT NULL, version int NOT NULL DEFAULT 0);
+INSERT INTO lab_balance VALUES (1,100,0);
+
+-- 1 · A
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT amount FROM lab_balance WHERE id=1;
+-- 2 · B
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT amount FROM lab_balance WHERE id=1;
+-- 3 · A
+UPDATE lab_balance SET amount=110 WHERE id=1;
+COMMIT;
+-- 4 · B
+UPDATE lab_balance SET amount=120 WHERE id=1;
+COMMIT;
+SELECT amount FROM lab_balance WHERE id=1; -- 120</pre>
+<p>Reset the amount to 100 after both commits. Repeat with the following replacements for the two UPDATE statements. Expect 130.</p>
+<pre>-- A
+UPDATE lab_balance SET amount=amount+10 WHERE id=1;
+-- B
+UPDATE lab_balance SET amount=amount+20 WHERE id=1;</pre>
+<p>For an absolute edit, both callers must read the version and use the same check. Bind the proposed amount, account ID and previously read version in that order.</p>
+<pre>try (PreparedStatement ps = c.prepareStatement(
+    "UPDATE lab_balance SET amount=?, version=version+1 " +
+    "WHERE id=? AND version=?")) {
+    ps.setInt(1, proposed);
+    ps.setInt(2, id);
+    ps.setInt(3, expectedVersion);
+    if (ps.executeUpdate() != 1)
+        throw new java.util.ConcurrentModificationException();
+}</pre>
+<p>The transaction owner must roll back on this unchecked exception as well as SQL errors. Remove the exercise table with <code>DROP TABLE lab_balance</code> when finished.</p>
+<h2>Run the write-skew experiment</h2>
+<p>Use JDK 21 and the PostgreSQL JDBC driver saved as postgresql.jar. Set LAB_URL to a JDBC URL such as jdbc:postgresql://localhost:5432/lab and supply LAB_USER and LAB_PASSWORD in your environment. Use a test schema with table creation privileges and three available connections.</p>
+<pre>java -cp postgresql.jar SkewLab.java</pre>
+<p>The control connection prepares and checks the data. Two other connections hold overlapping transactions. A single thread orders their statements deterministically. The program creates a uniquely named table and drops it in a finally block.</p>
+<aside>Expected results under normal execution<br>Repeatable Read · both see 2 → both commit → 0 active<br>Serializable · both see 2 → one fails with 40001 → 1 active</aside>
+<p>The lab stops at the conflict so you can observe it. In a service, retry the entire decision in a fresh transaction after 40001. An aborted worker that now sees one active approver must decline the request. Avoid irreversible external effects inside the retry loop.</p>
+<details><summary>Inspect the full Java source</summary><pre>import java.sql.*;
+import java.util.UUID;
+import static java.sql.Connection.*;
+
+public class SkewLab {
+    static final String table = &quot;skew_&quot; + UUID.randomUUID().toString().replace(&quot;-&quot;, &quot;&quot;);
+    static Connection open() throws SQLException {
+        return DriverManager.getConnection(System.getenv(&quot;LAB_URL&quot;),
+                System.getenv(&quot;LAB_USER&quot;), System.getenv(&quot;LAB_PASSWORD&quot;));
+    }
+    static int count(Statement st) throws SQLException {
+        try (ResultSet rs = st.executeQuery(&quot;SELECT count(*) FROM &quot; + table + &quot; WHERE active&quot;)) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+    static void run(Statement admin, int level) throws SQLException {
+        admin.executeUpdate(&quot;UPDATE &quot; + table + &quot; SET active = true&quot;);
+        boolean aborted = false;
+        try (Connection a = open(); Connection b = open()) {
+            for (Connection c : new Connection[]{a,b}) {
+                c.setTransactionIsolation(level);
+                c.setAutoCommit(false);
+            }
+            try (Statement x = a.createStatement(); Statement y = b.createStatement()) {
+                int left = count(x), right = count(y);
+                System.out.println(&quot;A sees &quot; + left + &quot;, B sees &quot; + right);
+                if (left &gt; 1) x.executeUpdate(&quot;UPDATE &quot; + table + &quot; SET active=false WHERE id=1&quot;);
+                if (right &gt; 1) y.executeUpdate(&quot;UPDATE &quot; + table + &quot; SET active=false WHERE id=2&quot;);
+                a.commit();
+                b.commit();
+            } catch (SQLException failure) {
+                for (Connection c : new Connection[]{a,b}) {
+                    try { c.rollback(); } catch (SQLException rollback) {
+                        failure.addSuppressed(rollback);
+                    }
+                }
+                if (!&quot;40001&quot;.equals(failure.getSQLState()) || failure.getSuppressed().length &gt; 0)
+                    throw failure;
+                aborted = true;
+            }
+        }
+        int remaining = count(admin);
+        System.out.println(&quot;40001 observed = &quot; + aborted + &quot;, active = &quot; + remaining);
+        if (level == TRANSACTION_SERIALIZABLE ? !aborted || remaining &lt; 1 : aborted || remaining != 0)
+            throw new AssertionError(&quot;Unexpected result&quot;);
+    }
+    public static void main(String[] args) throws SQLException {
+        if (System.getenv(&quot;LAB_URL&quot;) == null) {
+            System.out.println(&quot;Set LAB_URL, LAB_USER and LAB_PASSWORD for a disposable PostgreSQL database.&quot;);
+            return;
+        }
+        try (Connection control = open(); Statement admin = control.createStatement()) {
+            admin.execute(&quot;CREATE TABLE &quot; + table + &quot; (id int PRIMARY KEY, active boolean NOT NULL)&quot;);
+            try {
+                admin.executeUpdate(&quot;INSERT INTO &quot; + table + &quot; VALUES (1,true),(2,true)&quot;);
+                System.out.println(&quot;REPEATABLE READ&quot;);
+                run(admin, TRANSACTION_REPEATABLE_READ);
+                System.out.println(&quot;SERIALIZABLE&quot;);
+                run(admin, TRANSACTION_SERIALIZABLE);
+            } finally {
+                admin.execute(&quot;DROP TABLE &quot; + table);
+            }
+        }
+    }
+}
+</pre></details></article>
+<footer><b>Primary references</b><p>
+<a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL isolation</a> ·
+<a href="https://www.postgresql.org/docs/current/mvcc-intro.html">MVCC</a> ·
+<a href="https://www.postgresql.org/docs/current/routine-vacuuming.html">VACUUM</a> ·
+<a href="https://www.postgresql.org/docs/current/mvcc-serialization-failure-handling.html">Retry handling</a> ·
+<a href="https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html">JDBC Connection</a></p></footer>
+<script>
+const $=id=>document.getElementById(id);
+let n=0,t;
+function steps(){
+let l=$('iso').selectedIndex,r=l>=2;
+return [
+['Two active approvers. At least one must stay.','A counts 2 active.','B counts 2 active.','A sets its own row inactive.','B sets its own row inactive.','A commits. One remains visible to new readers.',l===3?'B fails with 40001. A fresh attempt sees 1 and stays.':'B commits. Zero remain. The rule is broken.'],
+['Balance 100. A adds 10 and B adds 20 in Java.','A reads 100 and calculates 110.','B reads 100 and calculates 120.','A writes 110 and commits.',r?'B tries to write 120 and gets 40001. Roll back.':'B writes 120 and commits. The first 10 is lost.',r?'B retries from 110 and commits 130.':'Result · 120 instead of 130.'],
+['Balance 100. A reads the same row twice.','A reads 100.','B changes 100 to 130.','B commits.',r?'A still reads 100 from its snapshot.':'A reads 130. The same row changed.'],
+['Open trades 7 and 9. A repeats the same filter.','A sees 7 and 9.','B inserts open trade 12.','B commits.',r?'A sees 7 and 9. Membership is stable.':'A sees 7, 9 and 12. Trade 12 is a phantom.'],
+['Committed price 100. B will roll back.','B writes 120 without committing.','A sees 100. PostgreSQL hides 120 even at Read Uncommitted.','B rolls back.','A still sees 100. No dirty value escaped.'],
+['Row version V1 holds 100.','A reads V1.','B creates V2 with 130. V2 is uncommitted.','A still sees V1.','B commits V2.',r?'A retains V1. A new transaction would see V2.':'A gets a fresh snapshot and sees V2.','A ends. V1 can be reclaimed once no other snapshot needs it.']
+][$('sc').selectedIndex]}
+function stop(){clearInterval(t);t=null;$('play').textContent='Play'}
+function draw(){let [title,...rows]=steps();$('initial').textContent=title;$('trace').replaceChildren();for(let s of rows.slice(0,n)){let d=document.createElement('div');d.textContent=s;d.className=s.startsWith('B ')?'b':'';$('trace').append(d)}
+$('bar').max=rows.length;$('bar').value=n;$('pos').textContent=n+' / '+rows.length;$('back').disabled=!n;$('next').disabled=n===rows.length;if(n===rows.length)stop()}
+function reset(){stop();n=0;draw()}
+$('sc').onchange=$('iso').onchange=$('reset').onclick=reset;
+$('next').onclick=()=>{stop();n++;draw()};$('back').onclick=()=>{stop();n--;draw()};
+$('play').onclick=()=>{if(t)return stop();if($('next').disabled)n=0;$('play').textContent='Pause';t=setInterval(()=>{n++;draw()},1450);n++;draw()};draw()
+</script></html>

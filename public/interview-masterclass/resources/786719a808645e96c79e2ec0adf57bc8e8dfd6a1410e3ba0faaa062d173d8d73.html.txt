@@ -1,0 +1,125 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>19.3 • Spring interview lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#152f40;font:17px/1.6 system-ui}main{max-width:940px;margin:auto;padding:26px 16px}header,article,aside{border-radius:19px;padding:clamp(18px,4vw,42px);margin-bottom:20px;background:white}header,pre{background:#102e40;color:#effafa}header b,pre{color:#98f2d6}h1,h2,h3{line-height:1.16;margin:12px 0}h1{font-size:clamp(32px,6vw,54px);letter-spacing:-1.8px}h2{font-size:30px}h3{font-size:21px;color:#13665f}b,small{font-weight:720;letter-spacing:1px;font-size:13px;color:#11655f}nav,.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:6px;margin:16px 0}a{color:#075f60}nav a,button,.flow span{background:#dff4ee;color:#084f4e;border-radius:8px;padding:10px;text-decoration:none;font-size:15px}button,summary{cursor:pointer;font-weight:650}button{border:1px solid #8dc6bd;margin:4px}button:hover,nav a:hover{background:#b6e6db}pre{padding:19px;overflow:auto;border-radius:12px;font:15px/1.55 monospace}details{border-top:1px solid #d8e0e4;padding:13px 0}details p{margin-bottom:0}footer{display:flex;justify-content:space-between;margin-top:18px;font-size:14px}aside{background:#fff5df}.flow{grid-template-columns:repeat(auto-fit,minmax(97px,1fr))}.flow span{text-align:center;background:white;font-weight:bold}.flow .old{background:#ffd6b9;color:#803a0c}.flow .done{background:#147266;color:white;animation:pop .35s ease-out}@keyframes pop{from{transform:translateY(6px);opacity:.5}}output{display:block;margin:10px 0}button:disabled{opacity:.5;cursor:default}@media print{article,aside{break-before:page}nav,footer,button{display:none}pre{white-space:pre-wrap}details>*{display:block}}
+</style><main id=top><header><b>JAVA MASTERCLASS　/　19.3</b><h1>Spring under load</h1>Follow a trade from HTTP request to overnight processing. Explain where work runs, what commits and how the system recovers.<p>10 topics　·　20 interview questions　·　2 simulations</p></header>
+<p>Start with P0 for the interview. Study the two P2 topics before Reactor for the execution model. Examples use Java 17+, Spring Framework 6.x, Boot 3.x, Batch 5 and Reactor 3.x. Snippets omit imports, wiring and domain types.</p><nav><a href="#s24">19.24　Global exception handling</a><a href="#s25">19.25　Actuator</a><a href="#s26">19.26　Spring Cache</a><a href="#s27">19.27　Spring Scheduling</a><a href="#s28">19.28　Spring Async</a><a href="#s29">19.29　Spring Events</a><a href="#s30">19.30　Spring Batch</a><a href="#s31">19.31　Spring WebFlux</a><a href="#s32">19.32　Reactive programming</a><a href="#s33">19.33　Project Reactor</a></nav><article id=s24><small>19.24　/　P0</small><h2>Global exception handling</h2><h3>Return a stable error contract</h3><p>A client asks for an unknown trade. Throw TradeMissing in the service and translate it at the HTTP boundary. In MVC, the DispatcherServlet delegates to exception resolvers. A matching controller handler normally wins before global advice. ProblemDetail gives clients a status, title, detail and optional extensions. Use a stable code for automation.</p><pre>@RestControllerAdvice
+class TradeErrors {
+  @ExceptionHandler(TradeMissing.class)
+  ProblemDetail missing(TradeMissing ex) {
+    var p = ProblemDetail.forStatusAndDetail(
+        HttpStatus.NOT_FOUND, &quot;Trade does not exist&quot;);
+    p.setTitle(&quot;Trade missing&quot;);
+    p.setProperty(&quot;code&quot;, &quot;TRADE_MISSING&quot;);
+    return p;
+  }
+}</pre><p>Test with MockMvc. Assert HTTP 404, application/problem+json and code TRADE_MISSING. Map invalid input to 400 and a conflicting trade version to 409. Keep SQL, stack traces and sensitive values out of responses.</p><details><summary>Why did an authentication failure bypass advice?</summary><p>A servlet filter can reject the request before MVC dispatch. Configure the security entry point and access-denied handler to emit a compatible response.</p></details><details><summary>How would you standardize validation errors?</summary><p>Extend ResponseEntityExceptionHandler, customize the relevant validation handlers and expose field names and safe codes. Distinguish invalid request bodies from method parameter validation.</p></details><footer><a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s25><small>19.25　/　P0</small><h2>Actuator</h2><h3>Decide whether to restart or stop routing</h3><p>Actuator exposes operational endpoints. Health reports state, metrics helps diagnose trends and mappings shows registered routes. Add spring-boot-starter-actuator. A probe should trigger an action that helps. Liveness failure can cause a restart. Readiness failure can remove an instance from traffic.</p><pre>management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized</pre><p>Check /actuator/health/liveness and /actuator/health/readiness. Exposure and authorization are separate. Protect operational routes and restrict network access. For a separate management port, also verify the application port can serve requests.</p><details><summary>Should PostgreSQL be part of liveness?</summary><p>A shared outage would restart healthy JVMs and could amplify load. Keep it out of liveness. Include it in readiness only if taking pods out of service helps. External checks need explicit group configuration.</p></details><details><summary>How do you detect stale data while health stays green?</summary><p>Publish time since last successful reconciliation and the oldest pending event age. Alert against the freshness objective. Use bounded tags such as region and outcome. Keep trade IDs in logs.</p></details><footer><a href="https://docs.spring.io/spring-boot/reference/actuator/endpoints.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s26><small>19.26　/　P0</small><h2>Spring Cache</h2><h3>Control the lifetime of a read</h3><p>Enable @EnableCaching. A proxy resolves the cache and key. On a hit it can skip the method. On a miss it invokes the loader and stores the result. A record gives the composite key value equality. Include every dimension that changes the result, including tenant.</p><pre>record RuleKey(String tenant, String currency) {}
+
+@Cacheable(cacheNames = &quot;rules&quot;, sync = true)
+public Rule load(RuleKey key) {
+  return repository.require(key);
+}
+
+@CacheEvict(cacheNames = &quot;rules&quot;)
+public void invalidate(RuleKey key) {}</pre><p>Call invalidate through another bean after commit. @CachePut always invokes the method and can update the entry. Configure expiry and size in the provider. A local Caffeine cache lives in one JVM. A shared Redis cache adds a network dependency.</p><details><summary>Will sync=true prevent four pods from loading the same key?</summary><p>It requests synchronized loading from the provider. Four independent local caches can still load four times. Check provider guarantees before assuming distributed coordination.</p></details><details><summary>Can a stale entry return after eviction?</summary><p>Yes. A slow reader can fetch v7, pause, then populate v7 after a v8 eviction. Retain a version floor and compare atomically on insertion, or read immutable versioned keys using an authoritative version pointer.</p></details><footer><a href="https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s27><small>19.27　/　P0</small><h2>Spring Scheduling</h2><h3>Separate timing from ownership</h3><p>Enable @EnableScheduling. A scheduler registers a trigger for each bean instance. Fixed delay measures from completion to the next start. Fixed rate targets periodic start times. Cron represents calendar times with a seconds field. Specify the business time zone.</p><pre>@Scheduled(fixedDelay = 30000)
+public void repair() {
+  reconciler.compareVersions();
+}
+
+@Scheduled(cron = &quot;0 0 18 * * MON-FRI&quot;,
+           zone = &quot;Asia/Kolkata&quot;)
+public void closeDay() {
+  launcher.startForBusinessDate();
+}</pre><p>For a 12-second synchronous task and 30-second delay, starts occur at 0, 42 and 84 seconds without extra contention. Fixed rate targets 0, 30 and 60. Offloading to an executor makes completion of submission different from completion of work.</p><details><summary>Which task should run on all four instances?</summary><p>Each process should repair its own local cache. For a single closing batch, use a shared job repository with identical identifying parameters and handle duplicate launches.</p></details><details><summary>What if a lease expires midway?</summary><p>Another owner could start. Fence writes with a monotonically increasing ownership token checked by the store, or enforce idempotency with a business key. Test a paused worker resuming after expiry.</p></details><footer><a href="https://docs.spring.io/spring-framework/reference/integration/scheduling.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s28><small>19.28　/　P0</small><h2>Spring Async</h2><h3>Bound work admitted to the executor</h3><p>Enable @EnableAsync and call a public method through a Spring proxy from another bean. The interceptor submits a task. The worker executes the body. A CompletableFuture exposes completion or failure to the caller. Async execution moves blocking work to a thread that still consumes capacity.</p><pre>// In a configuration class
+@Bean(&quot;riskPool&quot;)
+ThreadPoolTaskExecutor riskPool() {
+  var p = new ThreadPoolTaskExecutor();
+  p.setCorePoolSize(8);
+  p.setMaxPoolSize(16);
+  p.setQueueCapacity(40);
+  return p;
+}
+
+// In a separate service
+@Async(&quot;riskPool&quot;)
+public CompletableFuture&lt;Risk&gt; price(Trade t) {
+  return CompletableFuture.completedFuture(engine.price(t));
+}</pre><p>With all tasks held open, the first 8 occupy core workers, 40 queue, then 8 more workers start. Submission 57 is rejected under the default abort policy. Handle submission errors separately from future failures. Tune against downstream limits.</p><details><summary>Why does this.price(t) block the caller?</summary><p>Self-invocation bypasses proxy interception. Move pricing into a separate injected bean. Verify thread names and test with a latch.</p></details><details><summary>Does the caller transaction follow the task?</summary><p>An imperative thread-bound transaction stays on its original thread. Start a separate transaction if needed. Propagate diagnostic context explicitly and clear it. For void methods configure AsyncUncaughtExceptionHandler.</p></details><footer><a href="https://docs.spring.io/spring-framework/reference/integration/scheduling.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s29><small>19.29　/　P0</small><h2>Spring Events</h2><h3>Tie a reaction to a successful commit</h3><p>A normal @EventListener runs synchronously on the publisher thread with the default multicaster. A transaction-bound listener registers for a phase. AFTER_COMMIT is the default. BEFORE_COMMIT can still affect the outcome. AFTER_ROLLBACK and AFTER_COMPLETION support cleanup.</p><pre>record RuleChanged(RuleKey key, long version) {}
+
+// Inside a transactional service
+@Transactional
+public void change(Rule rule) {
+  var saved = repository.save(rule);
+  publisher.publishEvent(
+      new RuleChanged(saved.key(), saved.version()));
+}
+
+// In a listener bean
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+public void changed(RuleChanged event) {
+  cacheService.invalidate(event.key());
+}</pre><p>Test a real commit and a rollback separately. A test that always rolls back cannot demonstrate successful delivery. Without a transaction the listener is skipped by default. fallbackExecution=true allows handling outside one.</p><details><summary>Can another instance receive this event?</summary><p>Spring application events are local to the application context hierarchy. For reliable cross-process delivery, commit a durable outbox row with the update, relay it, and ensure every local cache receives or reconciles changes.</p></details><details><summary>Can the listener persist an audit row after commit?</summary><p>The original commit is finished even if resources remain accessible. Use a separate proxied REQUIRES_NEW transaction for independent writes. For atomic audit history, insert the audit row in the original transaction.</p></details><footer><a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><aside><b>LAB 01　/　CACHE CONSISTENCY</b><h2>One disconnected instance</h2><p>Step through a commit, a missed notification and a repair. Each connected instance evicts and reloads immediately in this simulation.</p><div class=flow id=nodes></div><output id=message aria-live=polite></output><button id=advance>Next step →</button><button id=play>Play</button><button id=reset>Reset</button><details><summary>Why keep a durable change log?</summary><p>A disconnected process needs a way to discover what it missed. Use a durable stream with a cursor per instance or periodically compare authoritative versions. Reconcile on reconnect. A single competing-consumer group distributes work and can leave other local caches stale.</p></details></aside><article id=s30><small>19.30　/　P0</small><h2>Spring Batch</h2><h3>Recover from a mid-file failure</h3><p>A Job defines a workflow. Each Step performs a tasklet or chunk operation. A JobInstance is identified by job name and identifying parameters. An execution is an attempt. The JobRepository stores metadata. A restartable reader saves its position in the ExecutionContext.</p><pre>// Spring Batch 5 builder API
+@Bean
+Step importTrades(JobRepository repo,
+    PlatformTransactionManager tx,
+    ItemReader&lt;Trade&gt; reader,
+    ItemProcessor&lt;Trade, Position&gt; processor,
+    ItemWriter&lt;Position&gt; writer) {
+  return new StepBuilder(&quot;importTrades&quot;, repo)
+      .&lt;Trade, Position&gt;chunk(500, tx)
+      .reader(reader).processor(processor).writer(writer)
+      .build();
+}</pre><p>For 160,000 trades at 500 per chunk, plan for 320 full chunks. If item 1,201 fails before the third commit, 1,000 items remain committed with a consistent transactional checkpoint. Restart from 1,001 for a stable ordered input and restartable reader.</p><details><summary>Why did a restart reprocess the entire file?</summary><p>A new identifying timestamp creates a new instance. Reuse the same business date and immutable file ID, check the prior execution status and verify reader state was saved in a persistent repository.</p></details><details><summary>How would you handle corrupt rows and HTTP side effects?</summary><p>Retry only transient failures with limits. Quarantine permitted bad rows with a skip threshold. A database rollback cannot undo HTTP calls. Use an outbox and idempotency keys. Returning null from a processor filters a row without treating it as a failure.</p></details><footer><a href="https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s31><small>19.31　/　P2</small><h2>Spring WebFlux</h2><h3>Protect the event loop</h3><p>WebFlux supports annotated controllers and functional routes. On Reactor Netty, a small set of event-loop threads can handle many connections while I/O is pending. WebFlux subscribes to the returned publisher. Use WebClient and reactive drivers for an end-to-end nonblocking path.</p><pre>@GetMapping(&quot;/trades/{id}&quot;)
+Mono&lt;Trade&gt; one(@PathVariable(&quot;id&quot;) long id) {
+  return reactiveRepo.findById(id)
+      .switchIfEmpty(Mono.error(new TradeMissing()));
+}
+
+// Temporary bridge for blocking JDBC
+Mono&lt;Trade&gt; legacy(long id) {
+  return Mono.fromCallable(() -&gt; jdbc.require(id))
+      .subscribeOn(Schedulers.boundedElastic());
+}</pre><p>Mono.just(jdbc.require(id)) executes the query during assembly. fromCallable defers it. Bound concurrent queries to available database capacity. For streaming responses, consider text/event-stream and plan for disconnects and errors after headers have been sent.</p><details><summary>Would you migrate a mostly JPA service?</summary><p>Start with MVC and measure pool wait, latency and throughput. WebFlux is attractive for high concurrent I/O with nonblocking dependencies. A blocking ORM remains a capacity constraint.</p></details><details><summary>How do you demonstrate event-loop starvation?</summary><p>Run concurrent slow and cheap endpoints. Compare cheap endpoint p99 and thread dumps before and after isolating the slow call. A WebTestClient status assertion alone will miss the performance issue.</p></details><footer><a href="https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article id=s32><small>19.32　/　P2</small><h2>Reactive programming</h2><h3>Track outstanding demand</h3><p>A Publisher supplies a Subscription to a Subscriber through onSubscribe. request(n) adds positive demand. Each onNext consumes one credit. onComplete or onError terminates the stream. Cancellation asks the upstream to stop. A Processor plays both roles.</p><pre>// reactor-test with a synchronous source
+StepVerifier.create(Flux.range(1, 5), 0)
+    .thenRequest(2)
+    .expectNext(1, 2)
+    .thenRequest(1)
+    .expectNext(3)
+    .thenCancel()
+    .verify();</pre><p>Demand applies per subscription boundary. An operator can prefetch and transform requests. Cold publishers typically repeat work per subscription. A hot market feed can produce while a consumer is absent or slow.</p><details><summary>What if the exchange sends 50,000 updates/s and you process 40,000/s?</summary><p>At constant rates the backlog grows by 10,000/s. A 100,000-item buffer buys roughly 10 seconds. Coalesce replaceable quotes per symbol if allowed. Persist trades for replay and control admission.</p></details><details><summary>Does request(1) limit the entire pipeline to one in-flight operation?</summary><p>No. Intermediate operators may already have buffered items or subscribed to several inner publishers. Inspect prefetch, concurrency, driver fetch size and queue bounds.</p></details><footer><a href="https://projectreactor.io/docs/core/release/reference/subscribe-backpressure.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><aside><b>LAB 02　/　REACTIVE STREAMS</b><h2>Control a five-item publisher</h2><p>Request two, then one, then cancel to reproduce the test above. Reset and request five to observe normal completion. This model has no prefetch.</p><div class=flow id=items></div><output id=statusLine aria-live=polite></output><button data-n=1>Request 1</button><button data-n=2>Request 2</button><button data-n=5>Request 5</button><button id=cancel>Cancel</button><button id=restart>Reset</button></aside><article id=s33><small>19.33　/　P0</small><h2>Project Reactor</h2><h3>Choose ordering and failure scope</h3><p>Mono emits zero or one value. Flux emits zero to many. Both can end with an error. map transforms synchronously. flatMap composes publishers and can interleave results. concatMap subscribes sequentially. flatMapSequential allows concurrent work while buffering later results for ordered emission.</p><pre>Flux&lt;Quote&gt; prices(Flux&lt;String&gt; symbols) {
+  return symbols.flatMap(symbol -&gt;
+      Mono.defer(() -&gt; client.quote(symbol))
+          .timeout(Duration.ofMillis(300))
+          .retryWhen(Retry.backoff(2, Duration.ofMillis(50))
+              .filter(TimeoutException.class::isInstance))
+          .onErrorResume(ex -&gt; staleQuote(symbol, ex)),
+      8);
+}</pre><p>Assume quote and staleQuote return Mono<Quote>. Eight limits concurrent inner subscriptions per subscriber. Two retries mean up to three attempts per symbol. Each attempt gets its own timeout. Include backoff and fallback in the overall deadline. Use retries for safe operations and mark stale data visibly.</p><details><summary>Why does moving onErrorResume outside flatMap change the result?</summary><p>An inner fallback can recover just the failed symbol. An outer fallback replaces the failed merged sequence and active siblings may be cancelled. An inner fallback that also fails can still terminate the merge.</p></details><details><summary>How do publishOn and subscribeOn differ?</summary><p>subscribeOn schedules subscription and upstream request work. publishOn shifts downstream signal processing until another boundary. Neither automatically parallelizes a synchronous map. Use Reactor Context for subscription-scoped metadata.</p></details><footer><a href="https://projectreactor.io/docs/core/release/reference/faq.html">Reference ↗</a><a href="#top">All topics ↑</a></footer></article><article><b>ARCHITECT ROUND　/　90 SECONDS</b><h2>A rule changed during the nightly run. Which version wins?</h2><p>Ask whether historical reproducibility or immediate enforcement is required. For reproducible results, pin an immutable rule version in identifying job parameters and store it with each output. A restart must load the same snapshot. Keep the live API on its own freshness policy.</p><p>For immediate enforcement, define a cutoff and how to handle already committed trades. Record the applied version, identify affected outputs and reprocess or compensate them with idempotent writes. A cache eviction alone cannot correct past results.</p><details><summary>How would you prove recovery?</summary><p>Disconnect instance D, commit v8 and restart a failed v7 batch. Verify the live instance converges to v8 after repair while the pinned batch still uses v7. Compare output counts and business keys against an uninterrupted run. Track repair lag, rejected tasks and failed steps.</p></details></article></main>
+<script>
+const el=id=>document.getElementById(id);
+let step=0,timer;
+const notes=['All instances read v7.','D loses its notification connection. It still serves v7.','The database commits v8. A, B and C reload. D misses the signal.','D reconnects. Reconnecting alone leaves its cached value at v7.','Reconciliation discovers the mismatch. D reloads v8.'];
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+function draw(){
+el('nodes').innerHTML=['DB','A','B','C','D'].map((n,i)=>{let fresh=step>=2&&(i<4||step==4);return '<span class="'+(fresh?'done':step>=2?'old':'')+'">'+n+' · v'+(fresh?8:7)+'</span>'}).join('');
+el('message').textContent=step+1+' / 5　'+notes[step];el('advance').disabled=step===4;if(step===4)stop()}
+function advance(){step=Math.min(4,step+1);draw()}
+el('advance').onclick=advance;el('reset').onclick=()=>{stop();step=0;draw()};el('play').onclick=()=>{if(timer)return stop();if(step===4){step=0;draw()}timer=setInterval(advance,1900);el('play').textContent='Pause'};draw()
+let sent=0,demand=0,end='',loop;
+function display(){
+el('items').innerHTML=[1,2,3,4,5].map(n=>'<span class="'+(n<=sent?'done':'')+'">'+(n<=sent?'✓ ':'')+n+'</span>').join('');
+el('statusLine').textContent='Emitted '+sent+' / 5　·　'+(end||'Demand '+demand+(demand?'　·　Sending':'　·　Waiting'));
+document.querySelectorAll('[data-n],#cancel').forEach(b=>b.disabled=!!end)}
+function finish(reason){clearInterval(loop);loop=null;end=reason;display()}
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{demand+=Number(b.dataset.n);display();if(!loop)loop=setInterval(()=>{sent++;demand--;if(sent===5)return finish('onComplete');if(!demand)return finish('');display()},450)});
+el('cancel').onclick=()=>finish('Cancelled');el('restart').onclick=()=>{sent=demand=0;finish('')};display();
+addEventListener('beforeprint',()=>document.querySelectorAll('details').forEach(d=>d.open=true))
+</script></html>

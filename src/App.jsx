@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import Header from "./components/layout/Header";
 import Home from "./components/home/Home";
 import ModulePage from "./components/learning/ModulePage";
@@ -16,6 +16,8 @@ import { getModule, getTrack } from "./data/catalog";
 import { restoreSession, getSession } from "./services/api";
 
 import { searchLibrary } from "./data/librarySearch";
+
+const Masterclass = lazy(() => import("./components/interviews/masterclass/Masterclass"));
 
 export default function App() {
   const { path, navigate, isNavigating } = useRouter();
@@ -83,6 +85,8 @@ export default function App() {
     page = <RecoveryPage navigate={navigate} />;
   } else if (parts[0] === "account") {
     page = <AccountPage navigate={navigate} />;
+  } else if (parts[0] === "learn" && parts[1] === "interviews" && parts[2] === "masterclass") {
+    page = <Masterclass navigate={navigate} lessonId={parts[3]} />;
   } else if (parts[0] === "learn" && parts.length === 2) {
     const module = getModule(parts[1]);
     const ModuleComponent = getModuleComponent(parts[1]);

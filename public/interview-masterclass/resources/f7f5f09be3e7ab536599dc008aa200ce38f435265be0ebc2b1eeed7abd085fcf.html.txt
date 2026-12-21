@@ -1,0 +1,237 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>18.3 • Database engineering</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f5f6f1;color:#192f38;font:17px/1.58 system-ui}main{max-width:980px;margin:auto;padding:25px}header,section{padding:clamp(18px,4vw,42px);margin:18px 0;background:white;border:1px solid #dcded9;border-radius:18px}header,pre{background:#102e39;color:white}h1,h2{line-height:1.14;letter-spacing:-.035em;margin:12px 0}h1{font-size:clamp(35px,6vw,62px)}small,b,a{color:#08685e}small{font-weight:750;letter-spacing:.1em}header small{color:#94ebc9}pre{padding:18px;border-radius:10px;overflow:auto;font:14px/1.6 monospace}button,select,nav a{background:#e3f4eb;color:#084f48;border:0;padding:10px 14px;margin:3px;border-radius:7px;cursor:pointer;font:600 14px system-ui;max-width:100%;text-decoration:none;display:inline-block}button:hover,button:first-of-type{background:#126759;color:white}summary{font-weight:650;cursor:pointer}details{border-top:1px solid #dde6df;padding:12px 0}details[open] summary{margin-bottom:9px;color:#07675a}article{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0}article div{background:#edf3f6;padding:16px;border-radius:12px}article div+div{background:#fff1dc}aside{padding:16px;background:#e9f6ee;border-left:4px solid #167766;margin:16px 0}progress{width:100%;accent-color:#157668}#note{min-height:85px}nav{margin-top:20px}code{overflow-wrap:anywhere}@keyframes rise{from{opacity:.35;transform:translateY(5px)}}@media print{section{break-inside:avoid}nav,button{display:none}pre{white-space:pre-wrap;color:black}header{color:black}}
+</style><main id=top><header><small>JAVA INTERVIEW MASTERCLASS　/　18.3</small><h1>Two transactions,<br>one database.</h1>Follow a trade reservation from a contested balance to a replicated read. Practise the decisions a technical lead has to defend.<nav></nav></header>
+<section><small>01　/　INTERACTIVE LAB</small><h2>Predict the next operation</h2><p>Choose a schedule. Pause before the last step and explain which state is safe to expose. These are illustrative traces at READ COMMITTED.</p>
+<select id=mode aria-label=Schedule></select><article id=lanes></article><progress id=bar></progress><div id=note aria-live=polite></div><button id=play>Play</button><button id=back>Back</button><button id=next>Next</button><button id=reset>Reset</button>
+</section>
+<section><small>18.21　/　P1</small><h2>Optimistic locking</h2>
+<p>Two analysts load the same trade. Both see version 7. Let each edit independently and require the original version when saving. The first successful commit advances it to 8. A stale update then affects zero rows.</p>
+<pre>UPDATE trade SET qty = ?, version = version + 1
+WHERE trade_id = ? AND version = ?;</pre>
+<p>Use <code>executeUpdate()</code> and require exactly one affected row. Zero could mean deletion or a stale version. Reload from the primary and show the conflict. Automatically resubmitting an absolute quantity against a fresh version can silently erase another edit.</p>
+<pre>@Entity
+class Trade {
+    @Id Long id;
+    @Version long version;
+    int qty;
+}</pre>
+<p>JPA checks a managed entity at flush or commit. Carry the client's original version through the API as well. Loading the newest entity and copying stale fields onto it can bypass the user's conflict check. Bulk SQL must participate in the version protocol.</p>
+<details><summary>Can an optimistic update block?</summary>Yes. The UPDATE acquires a write lock. A concurrent writer may wait before discovering the version mismatch. Optimism removes the need to hold a lock during editing.</details>
+<details><summary>Does a version protect a desk-wide risk limit?</summary>Two different trades can both pass the same aggregate check. Serialize through one limit row per desk, or enforce the invariant using serializable transactions with retries where supported.</details></section>
+<section><small>18.22　/　P1</small><h2>Pessimistic locking</h2>
+<p>Reserve a scarce balance by locking the account before evaluating a multi-step rule. Use one connection with auto-commit disabled for the read, validation, update and commit. A normal MVCC reader can still see the previous committed balance.</p>
+<pre>SELECT balance FROM account WHERE id = ? FOR UPDATE NOWAIT;
+-- Validate and update while holding the row lock.
+-- Commit promptly or roll back on failure.</pre>
+<p>Default waiting queues competing writers. NOWAIT fails immediately on a busy row. SKIP LOCKED lets workers claim other available jobs. Persist a claim and its expiry before committing, then process outside the lock. A recovery worker must handle expired claims and duplicate execution.</p>
+<aside><b>For a simple debit</b> use one conditional write. Bind the same positive amount twice and check the row count. This keeps the decision and mutation together.</aside>
+<pre>UPDATE account SET balance = balance - ?
+WHERE id = ? AND balance >= ?;</pre>
+<details><summary>What if the row does not exist?</summary>A row lock cannot protect an absent row here. Enforce unique reservations with a unique constraint or lock a stable parent row before checking.</details>
+<details><summary>Why avoid SKIP LOCKED for a balance check?</summary>A locked account can disappear from the result. That is useful for allocating interchangeable work and unsafe for determining whether an account exists.</details></section>
+<section><small>18.23　/　P0　•　CORE DRILL</small><h2>Database deadlocks</h2>
+<p>A wait becomes a deadlock when each participant needs a resource held by another in a cycle. Reproduce this in two isolated practice sessions with auto-commit off and existing accounts 1 and 2. Submit one numbered statement at a time.</p>
+<pre>-- 1 • session A
+SELECT id FROM account WHERE id = 1 FOR UPDATE;
+-- 2 • session B
+SELECT id FROM account WHERE id = 2 FOR UPDATE;
+-- 3 • session A waits
+SELECT id FROM account WHERE id = 2 FOR UPDATE;
+-- 4 • session B closes the cycle
+SELECT id FROM account WHERE id = 1 FOR UPDATE;
+-- Roll back the session receiving the error first.
+-- Then roll back the other session.</pre>
+<article><div><b>PostgreSQL</b><br>SQLSTATE 40P01. A victim transaction is aborted. Roll it back before reusing that connection.</div><div><b>Oracle</b><br>ORA-00060. The failing statement rolls back. Earlier work may still hold locks. Explicitly roll back the business transaction.</div></article>
+<p><b>Prevention.</b> For both transfer directions acquire account locks in ascending ID order using two explicit reads. Preserve the original debit and credit directions. Apply the same order to every code path. Inspect triggers and foreign-key operations for additional locks.</p>
+<pre>-- PostgreSQL • inspect live waits before the cycle clears
+SELECT pid, pg_blocking_pids(pid), xact_start, wait_event
+FROM pg_stat_activity WHERE wait_event_type = 'Lock';
+
+-- Oracle • with appropriate diagnostic privileges
+SELECT sid, blocking_session, event, sql_id
+FROM v$session WHERE blocking_session IS NOT NULL;</pre>
+<p>After detection, the cycle may already have vanished. Correlate PostgreSQL server logs or the Oracle deadlock trace with request IDs and statement order. Track lock wait duration, retry count and transaction age. Retry a known victim in a fresh transaction with a capped attempt count, jitter and a request deadline.</p>
+<details><summary>Why can a timeout occur without a deadlock?</summary>A long-running batch can hold one row while another session waits. With no reverse dependency there is no cycle. Shorten the holder or adjust scheduling before changing timeouts.</details>
+<details><summary>Why might four service instances still deadlock with synchronized methods?</summary>Each JVM has its own monitors. The database arbitrates the shared rows. A local mutex has no authority across instances.</details></section>
+<section><small>18.24　/　P1</small><h2>Indexing</h2>
+<p>A B-tree orders keys so the engine can seek to a range and walk adjacent entries. Start with the query that fetches a desk's newest open trades. Put equality columns first, followed by the time range and a unique tie-breaker for stable ordering.</p>
+<pre>CREATE INDEX ix_trade_feed
+ ON trade(desk_id, status, booked_at DESC, trade_id DESC);
+
+SELECT trade_id, booked_at FROM trade
+WHERE desk_id = ? AND status = ? AND booked_at >= ?
+ORDER BY booked_at DESC, trade_id DESC
+FETCH FIRST 50 ROWS ONLY;</pre>
+<p>With desk and status fixed, the next keys already have the requested order. A query across every desk may need another path. A wide index consumes memory, increases write work and can slow batch ingestion. Compare read savings with write costs.</p>
+<pre>-- PostgreSQL alternative for a small open subset
+CREATE INDEX ix_open ON trade
+ (desk_id, booked_at DESC, trade_id DESC)
+ INCLUDE (qty) WHERE status = 'OPEN';</pre>
+<details><summary>Why might a prepared statement miss this partial index?</summary>A generic plan with a status parameter cannot prove that every execution satisfies the OPEN predicate. Test the actual prepared plan with representative parameters.</details>
+<details><summary>When is a covering index still reading the heap?</summary>PostgreSQL checks the visibility map. Recently changed pages may require heap visibility checks. Inspect Heap Fetches in the actual index-only scan.</details></section>
+<section><small>18.25　/　P1</small><h2>Query optimization</h2>
+<p>Separate connection acquisition, lock waits, SQL execution, result transfer and Java mapping. Capture actual plans with representative inputs. Find the earliest large estimate error from the leaves upward.</p>
+<pre>-- PostgreSQL • runs the query
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT trade_id FROM trade WHERE desk_id = 42
+AND booked_at >= DATE '2026-12-01'
+AND booked_at &lt;  DATE '2027-01-01';
+
+-- Oracle • fetch the full result, then inspect the cursor
+SELECT /*+ gather_plan_statistics */ trade_id FROM trade
+WHERE desk_id = 42 AND booked_at >= DATE '2026-12-01'
+AND booked_at &lt; DATE '2027-01-01';
+SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY_CURSOR(
+ NULL, NULL, 'ALLSTATS LAST'));</pre>
+<aside><b>Practice plan.</b> A PostgreSQL nested-loop inner scan estimates 2 rows per invocation and returns 400 rows per invocation over 5,000 loops. That means 2 million row outputs versus 10,000 expected. Check skew, column correlation and statistics before forcing a different join.</aside>
+<p>For a small outer input an indexed nested loop can be excellent. For large equality joins compare a hash join and check for disk spills. A merge join can reuse ordered inputs. A broad scan may beat many random lookups. Compare buffers, temporary I/O, runtime and p95 under the same load.</p>
+<details><summary>Why replace DATE(booked_at) with a half-open range?</summary>Direct bounds can use an ordinary timestamp index and permit pruning. Compute both boundaries in the business time zone. A matching expression index is another option.</details>
+<details><summary>What if SQL takes 80 ms but the API takes 4 seconds?</summary>Trace pool waits, round trips, lazy-loading queries, rows fetched, mapping and serialization. A faster scan alone cannot remove three seconds of network or application time.</details></section>
+<section><small>18.26　/　P1</small><h2>Database partitioning</h2>
+<p>Use range partitions for time-based retention, list partitions for known categories and hash partitions to spread keys. A partitioned table can still live on one database server. Sharding introduces routing across independent stores.</p>
+<pre>-- PostgreSQL
+CREATE TABLE trade_log (
+ booked_on date, id bigint, PRIMARY KEY(booked_on,id)
+) PARTITION BY RANGE(booked_on);
+CREATE TABLE log_dec PARTITION OF trade_log
+ FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
+
+-- Oracle • DATE also carries time of day
+CREATE TABLE trade_log (booked_on DATE, id NUMBER(19),
+ PRIMARY KEY(booked_on,id))
+PARTITION BY RANGE(booked_on) (
+ PARTITION before_dec VALUES LESS THAN (DATE '2026-12-01'),
+ PARTITION log_dec VALUES LESS THAN (DATE '2027-01-01')
+);</pre>
+<p>A December date filter can prune unrelated partitions. An ID-only lookup might visit every partition. Check accessed partitions in PostgreSQL plans or PSTART and PSTOP in Oracle. Pre-create future partitions and alert on missing ranges. Verify retention rules before removing old partitions.</p>
+<details><summary>Can two dates have the same ID here?</summary>Yes. The composite key enforces uniqueness of the pair. PostgreSQL partitioned unique constraints must include all partition key columns. A separate ID registry can enforce global identity. Oracle global unique indexes can support cross-partition uniqueness, with maintenance trade-offs.</details>
+<details><summary>Will partitioning fix a slow query over 3.3 million rows?</summary>Row count alone gives no answer. Measure pruning potential, maintenance cost and access paths. A selective index may already solve the lookup. Too many partitions add planning and metadata work.</details></section>
+<section><small>18.27　/　P1</small><h2>Read replicas</h2>
+<p>A primary commits trade 81. A replica has applied only through trade 80. An immediate lookup there can report a missing trade. Distinguish transport, durable receipt and replay. Only replay makes the change available to a fresh replica snapshot.</p>
+<pre>-- PostgreSQL primary • after commit, same primary
+SELECT pg_current_wal_lsn();
+-- Chosen physical standby • bind the captured LSN
+SELECT pg_last_wal_replay_lsn() >= CAST(? AS pg_lsn);</pre>
+<p>For confirmation, read from the primary. For a causal read on a standby, use a durable commit, verify the same replication history, wait within a deadline on the chosen replica and start a fresh read there. Treat NULL, timeout or topology changes as reasons to fall back. A later primary LSN may include extra writes.</p>
+<details><summary>Does synchronous replication ensure visibility everywhere?</summary>Receipt and flush differ from replay. PostgreSQL remote_apply waits for apply on the required synchronous standbys. A load balancer can still choose another standby.</details>
+<details><summary>How do replicas interact with a four-instance cache?</summary>An invalidation may arrive before replica replay. Refilling immediately can cache stale data again. Carry an entity version, reject older entries and refill from the primary when needed. Reconcile missed invalidations.</details></section>
+<section><small>18.28　/　P1</small><h2>Transaction boundaries</h2>
+<p>Put the reservation and its outbox event in one local transaction. Use the same connection throughout. The following Java method assumes a dedicated DataSource connection, positive integer units and a unique event ID supplied by the caller. Both SQL operations use existing tables.</p>
+<pre>static void reserve(javax.sql.DataSource ds, long id, int units,
+                    String eventId) throws java.sql.SQLException {
+  if (units &lt;= 0) throw new IllegalArgumentException();
+  try (var c = ds.getConnection()) {
+    c.setAutoCommit(false);
+    try {
+      try (var p = c.prepareStatement(
+          "UPDATE account SET balance=balance-? WHERE id=? AND balance>=?")) {
+        p.setInt(1, units);
+        p.setLong(2, id);
+        p.setInt(3, units);
+        if (p.executeUpdate() != 1)
+          throw new IllegalStateException("Reservation rejected");
+      }
+      try (var p = c.prepareStatement(
+          "INSERT INTO outbox(event_id,account_id,units) VALUES(?,?,?)")) {
+        p.setString(1, eventId);
+        p.setLong(2, id);
+        p.setInt(3, units);
+        p.executeUpdate();
+      }
+      c.commit();
+    } catch (java.sql.SQLException | RuntimeException | Error ex) {
+      try { c.rollback(); }
+      catch (java.sql.SQLException rb) { ex.addSuppressed(rb); }
+      throw ex;
+    }
+  }
+}</pre>
+<p>In Spring, put <code>@Transactional</code> on the externally invoked service method and use participating repositories. REQUIRED joins the current transaction. REQUIRES_NEW creates an independent one and may require another pooled connection. Default proxy self-invocation bypasses advice. Default rollback rules cover unchecked exceptions and errors. Configure checked exceptions explicitly when needed.</p>
+<details><summary>What if commit succeeds but the response is lost?</summary>A connection error can leave the result unknown. Check a durable request ledger by unique request ID on the primary and verify the payload. Keep it beyond outbox cleanup. A rollback attempt cannot undo a completed commit.</details>
+<details><summary>Where would you commit a 160,000-item batch?</summary>If items are independent, commit a measured chunk together with its checkpoint. At 500 items per chunk that is 320 commits. Test failure recovery and lock duration. If the whole dataset must appear together, stage it and atomically switch a published version.</details></section>
+<section><small>18.29　/　P2</small><h2>Distributed transactions</h2>
+<p><b>XA and two-phase commit.</b> A transaction manager enlists XA resources. During prepare, participants vote and retain recoverable state. Once all agree, the manager records a durable commit decision and tells participants to commit. A failed vote leads to rollback. An unreachable coordinator can leave prepared participants holding locks until recovery.</p>
+<p><b>Saga.</b> Reserve funds, request settlement and confirm the trade through local commits. If settlement definitively fails, release the reservation with an idempotent compensation. If the outcome is unknown, reconcile it before releasing funds. Model pending states explicitly because other readers can observe them.</p>
+<p><b>Transactional outbox.</b> A relay publishes committed outbox rows and records delivery. If it crashes after publishing, delivery can repeat. In the consumer transaction insert the event ID into a unique inbox and apply the business change only for a new ID. Use an aggregate sequence when ordering matters.</p>
+<details><summary>Can two local transaction managers guarantee atomicity?</summary>Sequential commits leave a failure window. Use XA with recovery for compatible resources when strict atomicity is essential, or redesign around a durable workflow and reconciliation.</details>
+<details><summary>Can an outbox guarantee exactly one external payment?</summary>No. Use a stable provider idempotency key and reconcile unknown outcomes. A local inbox cannot atomically cover an unrelated HTTP side effect.</details></section>
+<section><small>18.30　/　P1</small><h2>PostgreSQL integration</h2>
+<pre>Driver artifact   org.postgresql:postgresql
+JDBC URL          jdbc:postgresql://db.example:5432/trading
+
+// pgJDBC cursor fetch inside an existing transaction
+// Use a forward-only statement and auto-commit off.
+try (var ps = c.prepareStatement(
+    "SELECT trade_id FROM trade ORDER BY trade_id")) {
+  ps.setFetchSize(500);
+  try (var rs = ps.executeQuery()) {
+    while (rs.next()) process(rs.getLong(1));
+  }
+}</pre>
+<p>Keep the connection open while consuming rows. Close the cursor and finish the transaction promptly. For long exports consider keyset pages with a stable watermark and an explicit policy for concurrent changes. Use RETURNING to obtain generated values and ON CONFLICT against a suitable unique key for deduplication.</p>
+<details><summary>How do you classify SQLSTATE 40001 and 40P01?</summary>Serialization failure and deadlock respectively. Retry the complete logical operation with fresh reads after rollback if replay is safe. A uniqueness violation needs a different business decision.</details>
+<details><summary>Can LISTEN/NOTIFY replace a durable event log?</summary>Disconnected listeners can miss notifications. Treat them as wake-ups and recover from durable rows. Poll pending work or reconcile versions, accounting for transactions committing out of sequence.</details></section>
+<section><small>18.31　/　P1</small><h2>Oracle integration</h2>
+<pre>Driver family   com.oracle.database.jdbc:ojdbc11
+Thin URL        jdbc:oracle:thin:@//db.example:1521/TRADINGPDB
+
+// Allocate an identifier on the same connection
+try (var ps = c.prepareStatement("SELECT trade_seq.NEXTVAL FROM dual");
+     var rs = ps.executeQuery()) {
+  if (!rs.next()) throw new java.sql.SQLException("No ID");
+  long id = rs.getLong(1); // assumes sequence fits in long
+  // Bind id in the INSERT.
+}</pre>
+<p>Choose a driver release compatible with the JDK and server. Configure pooled DataSources with secrets outside the URL and verified encrypted connections in production. The sample URLs illustrate service addressing only. Use BigDecimal for exact monetary NUMBER or NUMERIC fields. Explicitly test timestamp precision, time zones and nulls.</p>
+<p>Oracle DATE includes time to seconds. PostgreSQL date represents a calendar day. Oracle treats a zero-length character string as NULL. PostgreSQL preserves an empty text value. Ordinary Oracle DDL can implicitly commit surrounding work. Keep schema changes separate from business transactions.</p>
+<details><summary>How do you handle ORA-08177?</summary>A serializable transaction could not complete against concurrent changes. Roll back and re-evaluate in a fresh transaction with bounded retries. Check vendor error codes in the JDBC exception chain.</details>
+<details><summary>How would you test the same DAO on both engines?</summary>Run integration tests against both real engines. Verify a stale version affects zero rows, a failed event insert reverses the debit, two competing debits cannot overdraw, and timestamp boundaries round-trip. Check plans separately for skewed and common bind values.</details></section>
+<section><small>FINAL ROUND　/　90 SECONDS</small><h2>Defend your design</h2>
+<p>Four Java instances reserve a shared desk limit. A retry arrives during replica lag. The notification service restarts. Explain how you prevent an overdraft, a duplicate reservation and a missing notification.</p>
+<details><summary>Reveal a model answer</summary>I route writes to the primary. In one transaction I claim a unique request ID, conditionally decrement the desk balance and store the result and outbox event. A repeated ID with the same payload returns the saved result. I reject mismatched payloads. I lock multiple desks in a consistent order. After an ambiguous commit I reconcile on the primary. A relay retries unpublished events. Consumers deduplicate in their own transaction and recover after outages. I monitor rejected debits, deadlocks, replica delay and the oldest pending event.</details>
+<p><a href="#top">↑ Return to the lab</a>　•　Use the browser’s Find command to locate a topic.</p><h3>Official references</h3><div id=refs></div></section></main>
+<script>
+const traces={
+'Deadlock · PostgreSQL':[
+['Locks account 1','Ready','A owns 1. B can still acquire 2.'],
+['Holds 1','Locks account 2','Either session can complete if it needs only its own row.'],
+['Waits for 2','Holds 2','One wait. There is no cycle yet.'],
+['Waits for 2','Waits for 1','A needs B and B needs A. Predict the victim.'],
+['Acquires 2','Aborted · 40P01','B is the illustrative victim. Either transaction could be selected. Roll back B before retrying.']],
+'Deadlock · Oracle':[
+['Updates 1','Updates 2','Both earlier statements succeeded.'],
+['Waits for 2','Waits for 1','The second updates create a cycle.'],
+['Still waiting','ORA-00060','In this example B loses its current statement. Its earlier change to 2 remains pending.'],
+['Acquires 2','Explicit rollback','Rolling back B releases its earlier lock. A can finish.']],
+'Optimistic edit':[
+['Reads v7','Reads v7','Quantity is 100. Both analysts edit independently.'],
+['Saves 120 · v8','Proposes 130','A commits. B still holds expected version 7.'],
+['Committed 120','0 rows updated','The database rejects B’s stale predicate. Show the conflicting values.']],
+'Ordered locks':[
+['Locks 1','Waits for 1','Both request the smaller ID first.'],
+['Locks 2','Waits for 1','B owns neither row. A can finish.'],
+['Commits','Locks 1 then 2','B checks the current balances. No cycle occurred.']],
+'Replica lag':[
+['Primary · 100','Replica · 100','Both copies agree.'],
+['Commits 70','Still 100','An immediate read on this replica returns stale data.'],
+['Primary · 70','WAL received','The replica may still expose 100 until replay.'],
+['Primary · 70','Replayed · 70','A fresh snapshot can now see 70.']],
+'Outbox redelivery':[
+['Relay sends E9','Consumer applies E9','Business effect and inbox marker commit together.'],
+['Crashes before marking','Inbox contains E9','The relay still considers E9 pending.'],
+['Sends E9 again','Duplicate ignored','Unique inbox key prevents a second local effect.']]
+};
+const el=id=>document.getElementById(id);
+let i=0,timer;
+for(let key in traces)el('mode').add(new Option(key,key));
+function steps(){return traces[el('mode').value]}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+function show(n){i=Math.max(0,Math.min(n,steps().length-1));let [a,b,c]=steps()[i];el('lanes').innerHTML='<div><b>A</b><br>'+a+'</div><div><b>B</b><br>'+b+'</div>';el('lanes').style.animation='none';void el('lanes').offsetWidth;el('lanes').style.animation='rise .32s';el('bar').value=(i+1)/steps().length;el('note').textContent=(i+1)+' / '+steps().length+'　'+c;if(i===steps().length-1)stop()}
+el('play').onclick=()=>{if(timer)return stop();if(i===steps().length-1)show(0);el('play').textContent='Pause';timer=setInterval(()=>show(i+1),2600)};
+for(let k of ['back','next','reset','mode'])el(k)[k==='mode'?'onchange':'onclick']=()=>{stop();show(k==='back'?i-1:k==='next'?i+1:0)};
+show(0);
+document.querySelectorAll('section').forEach((s,j)=>{s.id='t'+j;let a=document.createElement('a');a.href='#'+s.id;a.textContent=j===0?'Lab':j===12?'Mock interview':s.querySelector('h2').textContent;document.querySelector('nav').append(a)});
+const links=["https://docs.oracle.com/en/database/oracle/oracle-database/19/cncpt/data-concurrency-and-consistency.html","https://www.postgresql.org/docs/current/using-explain.html","https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_XPLAN.html","https://www.postgresql.org/docs/current/ddl-partitioning.html","https://www.postgresql.org/docs/current/warm-standby.html","https://jdbc.postgresql.org/documentation/query/","https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html","https://docs.oracle.com/en/database/oracle/oracle-database/19/jjdbc/data-sources-and-URLs.html","https://www.postgresql.org/docs/current/explicit-locking.html"];
+links.forEach((href,j)=>{let a=document.createElement('a');a.href=href;a.textContent=['Oracle concurrency','PostgreSQL EXPLAIN','Oracle DBMS_XPLAN','PostgreSQL partitions','PostgreSQL standby','pgJDBC cursors','Spring transactions','Oracle JDBC','PostgreSQL locks'][j];el('refs').append(a,document.createElement('br'))})
+</script></html>

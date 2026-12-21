@@ -1,0 +1,207 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>16.3 • Behavioral patterns</title><style>
+body{max-width:830px;margin:auto;padding:22px;background:#f5f6f1;color:#16343b;font:17px/1.55 system-ui}header,small{letter-spacing:1.5px;font:bold 13px system-ui;color:#08685e}nav{position:sticky;top:0;background:#f5f6f1;padding:15px 0;display:flex;gap:5px}select{flex:1;min-width:0}button,select{font:inherit;padding:7px 11px;border:1px solid #96b9ad;border-radius:7px;background:white;color:inherit;cursor:pointer}h1{font-size:clamp(31px,6vw,50px);line-height:1.1;margin:10px 0}h2{font-size:21px;color:#096d63}article{background:white;padding:5%;border-radius:16px}section,details{background:#edf5f3;padding:15px;margin:10px 0;border-radius:8px}summary{cursor:pointer;font-weight:600}summary::marker{color:#087369}pre{background:#102b35;color:#dbf6ee;padding:18px;overflow:auto;font:15px/1.6 monospace;border-radius:9px}.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;margin-bottom:12px}span{background:#edf1f2;padding:12px;border-radius:8px;transition:background .25s}span.active{background:#ffda82} @media print{article[hidden]{display:block}article{break-before:page}nav,button{display:none}pre{white-space:pre-wrap}}
+</style><header>JAVA INTERVIEW MASTERCLASS &nbsp; / &nbsp; 16.3</header><h2>Behavioral design patterns</h2>Pick a pattern, predict the result and step through the calls. The snippets belong inside Behavioral.java. Framework examples show related roles and may use different implementations.
+<nav><button onclick="show(idx-1)">←</button><select onchange="show(this.selectedIndex)"><option>16.13 · Chain of Responsibility</option><option>16.14 · Command</option><option>16.15 · Interpreter</option><option>16.16 · Iterator</option><option>16.17 · Mediator</option><option>16.18 · Memento</option><option>16.19 · Observer</option><option>16.20 · State</option><option>16.21 · Strategy</option><option>16.22 · Template Method</option><option>16.23 · Visitor</option></select><button onclick="show(idx+1)">→</button></nav><article><small>16.13 &nbsp; / &nbsp; P1</small><h1>Chain of Responsibility</h1><h2>Reject the first invalid order</h2><p>An ordered series of handlers can resolve a request or pass it along. Here the loop owns forwarding and the first error ends validation.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Validator → IntFunction</b> &nbsp; uses</p><b>LimitCheck ▷ IntFunction</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Receive 150</span><span>2 · Positive check passes</span><span>3 · 150 exceeds 100</span><span>4 · Return Over limit</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>static String chain(int qty) {
+  List&lt;IntFunction&lt;String&gt;&gt; checks = List.of(
+      q -&gt; q &lt;= 0 ? &quot;Invalid&quot; : &quot;&quot;,
+      q -&gt; q &gt; 100 ? &quot;Over limit&quot; : &quot;&quot;);
+  for (var check : checks) {
+    String error = check.apply(qty);
+    if (!error.isEmpty()) return error;
+  }
+  return &quot;Accepted&quot;;
+}</pre>
+<p><b>JDK</b> · Logging handlers with parent propagation<br><b>Spring</b> · Spring Security filter chain</p>
+<h3>Interview practice</h3><details><summary>Why care about order?</summary>Cheap checks first reduce work. Put required checks before any handler that can approve a request. For a full error report, collect every violation instead of stopping early.</details><details><summary>What if no handler takes responsibility?</summary>This validator accepts when every check passes. An approval router should reject unmatched requests explicitly.</details></article><article><small>16.14 &nbsp; / &nbsp; P1</small><h1>Command</h1><h2>Queue a trade booking</h2><p>Package the receiver and arguments as an executable request. The queue controls time and the ledger owns the effect.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Queue → Runnable</b> &nbsp; uses</p><b>Book ▷ Runnable</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Create Book T7</span><span>2 · Enqueue with empty ledger</span><span>3 · Remove and run</span><span>4 · Ledger contains T7</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>record Book(List&lt;String&gt; ledger, String id) implements Runnable {
+  public void run() { ledger.add(id); }
+}
+static String command() {
+  var ledger = new ArrayList&lt;String&gt;();
+  Queue&lt;Runnable&gt; jobs = new ArrayDeque&lt;&gt;();
+  jobs.add(new Book(ledger, &quot;T7&quot;));
+  jobs.remove().run();
+  return ledger.get(0);
+}</pre>
+<p><b>JDK</b> · Executor.execute(Runnable)<br><b>Spring</b> · TaskExecutor</p>
+<h3>Interview practice</h3><details><summary>Can a command safely retry?</summary>The list here duplicates T7 on retry. In persistent storage, commit a unique command ID and the effect atomically. For a single immediate call, invoke the receiver directly.</details><details><summary>How does this differ from Strategy?</summary>A command captures a specific request. A strategy supplies an algorithm to an operation that already has its inputs.</details></article><article><small>16.15 &nbsp; / &nbsp; P1</small><h1>Interpreter</h1><h2>Evaluate a small rule language</h2><p>Represent grammar productions as objects. Above is a terminal predicate and And recursively evaluates two child rules. The example builds the syntax tree directly.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>And → Rule</b> &nbsp; uses</p><b>Above ▷ Rule</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Evaluate 75</span><span>2 · 75 exceeds 0</span><span>3 · 75 is at most 100</span><span>4 · Return true</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>interface Rule { boolean test(int qty); }
+record Above(int min) implements Rule {
+  public boolean test(int q) { return q &gt; min; }
+}
+record And(Rule left, Rule right) implements Rule {
+  public boolean test(int q) {
+    return left.test(q) &amp;&amp; right.test(q);
+  }
+}
+static boolean interpret() {
+  Rule rule = new And(new Above(0), q -&gt; q &lt;= 100);
+  return rule.test(75);
+}</pre>
+<p><b>JDK</b> · Pattern and Matcher as a language analogy<br><b>Spring</b> · SpEL expression evaluation</p>
+<h3>Interview practice</h3><details><summary>Where is the parser?</summary>A parser translates text into this tree before evaluation. Use plain predicates for fixed rules. A large grammar usually warrants a dedicated parser and explicit diagnostics.</details><details><summary>What happens for zero?</summary>Above returns false. Java short-circuits the right operand. Bound tree depth if users supply deeply nested expressions.</details></article><article><small>16.16 &nbsp; / &nbsp; P1</small><h1>Iterator</h1><h2>Traverse a batch independently</h2><p>The aggregate supplies a fresh cursor per traversal. Each iterator remembers its own position while the immutable list owns the data.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Client → Iterable</b> &nbsp; uses</p><b>Batch ▷ Iterable</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · First cursor reads A</span><span>2 · First cursor reads B</span><span>3 · Fresh cursor reads A</span><span>4 · Concatenate BA</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>record Batch(List&lt;String&gt; ids) implements Iterable&lt;String&gt; {
+  Batch { ids = List.copyOf(ids); }
+  public Iterator&lt;String&gt; iterator() { return ids.iterator(); }
+}
+static String iterate() {
+  var batch = new Batch(List.of(&quot;A&quot;,&quot;B&quot;));
+  var first = batch.iterator();
+  first.next();
+  return first.next() + batch.iterator().next();
+}</pre>
+<p><b>JDK</b> · ArrayList.iterator()<br><b>Spring</b> · ObjectProvider.iterator()</p>
+<h3>Interview practice</h3><details><summary>How would you traverse millions of rows?</summary>Use keyset pages with a stable unique ordering and a defined consistency boundary. The snapshot here costs O(n) to copy in the general case. A stream can simplify resource cleanup with try-with-resources.</details><details><summary>What happens at exhaustion?</summary>hasNext returns false and next throws NoSuchElementException. Concurrent modification detection is best effort on fail-fast collections.</details></article><article><small>16.17 &nbsp; / &nbsp; P1</small><h1>Mediator</h1><h2>Coordinate risk and booking</h2><p>The desk knows which colleague to call next. Risk makes a decision without knowing how a booking is stored.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Client → Desk</b> &nbsp; uses</p><b>Desk → Risk + Book</b> &nbsp; calls</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Submit 150</span><span>2 · Risk rejects it</span><span>3 · Submit 75</span><span>4 · Book only [75]</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>record Desk(IntPredicate risk, Consumer&lt;Integer&gt; book) {
+  void submit(int q) {
+    if (risk.test(q)) book.accept(q);
+  }
+}
+static String mediate() {
+  var fills = new ArrayList&lt;Integer&gt;();
+  var desk = new Desk(q -&gt; q &gt; 0 &amp;&amp; q &lt;= 100, fills::add);
+  desk.submit(150);
+  desk.submit(75);
+  return fills.toString();
+}</pre>
+<p><b>JDK</b> · Dialog coordinating controls as an analogy<br><b>Spring</b> · DispatcherServlet coordinating handlers and adapters</p>
+<h3>Interview practice</h3><details><summary>When does the mediator become a bottleneck?</summary>A single desk that also prices, persists and audits becomes hard to change. Keep domain rules in colleagues and split coordination by workflow. Direct calls suffice for one stable dependency.</details><details><summary>Why not Observer?</summary>Booking depends on an explicit risk decision. Observer works better for independent reactions after booking.</details></article><article><small>16.18 &nbsp; / &nbsp; P3</small><h1>Memento</h1><h2>Undo a draft change</h2><p>The draft creates a snapshot and restores itself. A caretaker holds the snapshot without reconstructing the draft’s internal state.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Caretaker → Draft</b> &nbsp; uses</p><b>Draft → Snapshot</b> &nbsp; creates</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Draft starts at 10</span><span>2 · Save immutable value</span><span>3 · Edit to 90</span><span>4 · Restore 10</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>static class Draft {
+  private int qty = 10;
+  private record Snapshot(int qty) {}
+  Snapshot save() { return new Snapshot(qty); }
+  void restore(Snapshot s) { qty = s.qty(); }
+}
+static int undo() {
+  Draft d = new Draft();
+  var saved = d.save();
+  d.qty = 90;
+  d.restore(saved);
+  return d.qty;
+}</pre>
+<p><b>JDK</b> · Swing StateEdit and StateEditable<br><b>Spring</b> · Spring Batch ExecutionContext as a checkpoint analogy</p>
+<h3>Interview practice</h3><details><summary>Does a record ensure a safe snapshot?</summary>Records are shallowly immutable. Copy mutable children or use persistent data structures. For large drafts, bounded change logs may cost less than repeated snapshots.</details><details><summary>Can this undo settlement?</summary>Restoring memory cannot reverse an external effect. Issue a compensating business operation and retain the audit trail.</details></article><article><small>16.19 &nbsp; / &nbsp; P1</small><h1>Observer</h1><h2>Notify independent listeners</h2><p>The publisher stores subscriptions and broadcasts a price. Each subscriber chooses how to react. This implementation calls listeners synchronously in registration order.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Feed → IntConsumer</b> &nbsp; uses</p><b>UI + Audit ▷ IntConsumer</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Publish 42</span><span>2 · Copy subscriptions</span><span>3 · UI receives 42</span><span>4 · Audit receives 42</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>static class Feed {
+  final List&lt;IntConsumer&gt; listeners = new ArrayList&lt;&gt;();
+  void publish(int price) {
+    for (var listener : List.copyOf(listeners))
+      listener.accept(price);
+  }
+}
+static String observe() {
+  var feed = new Feed();
+  var log = new StringBuilder();
+  feed.listeners.add(p -&gt; log.append(&quot;UI &quot;).append(p));
+  feed.listeners.add(p -&gt; log.append(&quot; audit &quot;).append(p));
+  feed.publish(42);
+  return log.toString();
+}</pre>
+<p><b>JDK</b> · PropertyChangeSupport<br><b>Spring</b> · ApplicationEventPublisher and @EventListener</p>
+<h3>Interview practice</h3><details><summary>What if UI throws?</summary>The loop exits before audit. Isolate errors per subscriber when appropriate. For durable audit, write an outbox entry in the business transaction and deduplicate downstream.</details><details><summary>Is this feed thread-safe?</summary>Copying before iteration allows callbacks to change future subscriptions on one thread. Concurrent writes still need coordination. Consider CopyOnWriteArrayList for rare subscription changes.</details></article><article><small>16.20 &nbsp; / &nbsp; P1</small><h1>State</h1><h2>Reject duplicate submission</h2><p>The order delegates an event to its current phase. Each phase defines legal behavior and the next phase. The same event produces different results over time.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Order → Phase</b> &nbsp; uses</p><b>NEW + SENT ▷ Phase</b> &nbsp; specializes</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Start NEW</span><span>2 · Submit moves to SENT</span><span>3 · Submit again</span><span>4 · Throw Duplicate</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>enum Phase {
+  NEW { Phase submit() { return SENT; } },
+  SENT { Phase submit() {
+    throw new IllegalStateException(&quot;Duplicate&quot;);
+  }};
+  abstract Phase submit();
+}
+static class Order {
+  Phase phase = Phase.NEW;
+  void submit() { phase = phase.submit(); }
+}
+static String state() {
+  var order = new Order();
+  order.submit();
+  try { order.submit(); }
+  catch (IllegalStateException e) { return e.getMessage(); }
+  return &quot;Unexpected&quot;;
+}</pre>
+<p><b>JDK</b> · Thread.State as a lifecycle analogy<br><b>Spring</b> · Spring Statemachine</p>
+<h3>Interview practice</h3><details><summary>Can two threads both submit?</summary>Yes. Both can observe NEW. For a shared database, update only where phase equals NEW and check the affected row count. Persist outbound work in that transaction.</details><details><summary>When is an enum switch enough?</summary>A few stable transitions often fit a switch. Delegate to state objects when event-specific rules spread across methods.</details></article><article><small>16.21 &nbsp; / &nbsp; P1</small><h1>Strategy</h1><h2>Swap fee algorithms</h2><p>A caller injects a pricing policy through a functional interface. The fee function stays unchanged when a new policy is added.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Fee service → IntUnaryOperator</b> &nbsp; uses</p><b>Flat + Unit ▷ IntUnaryOperator</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Use 4 units</span><span>2 · Per unit gives 8</span><span>3 · Flat gives 5</span><span>4 · Difference is 3</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>static int fee(int units, IntUnaryOperator policy) {
+  return policy.applyAsInt(units);
+}
+static int strategy() {
+  IntUnaryOperator flat = n -&gt; 5;
+  IntUnaryOperator perUnit = n -&gt; n * 2;
+  return fee(4, perUnit) - fee(4, flat);
+}</pre>
+<p><b>JDK</b> · Comparator passed to List.sort<br><b>Spring</b> · ResourceLoader implementations as lookup strategies</p>
+<h3>Interview practice</h3><details><summary>Why choose a named class over a lambda?</summary>Use a class for dependencies, configuration or a policy with several related methods. A lambda fits a small stateless calculation. A simple branch is enough for a fixed one-off choice.</details><details><summary>Who selects the policy?</summary>Resolve it at the boundary from validated account configuration. Keep the policy version with the calculation for reproducible historical fees.</details></article><article><small>16.22 &nbsp; / &nbsp; P1</small><h1>Template Method</h1><h2>Keep imports consistent</h2><p>A final method fixes the workflow. Subclasses implement parsing while shared validation always runs on successful parsing.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Client → Importer</b> &nbsp; uses</p><b>Csv ▷ Importer</b> &nbsp; extends</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Read T7,75</span><span>2 · Dispatch to Csv.parse</span><span>3 · Validate positive quantity</span><span>4 · Return 75</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>abstract static class Importer {
+  final int run(String row) {
+    int q = parse(row);
+    if (q &lt;= 0) throw new IllegalArgumentException();
+    return q;
+  }
+  abstract int parse(String row);
+}
+static class Csv extends Importer {
+  int parse(String row) {
+    return Integer.parseInt(row.split(&quot;,&quot;)[1]);
+  }
+}
+static int template() { return new Csv().run(&quot;T7,75&quot;); }</pre>
+<p><b>JDK</b> · AbstractList.indexOf using listIterator<br><b>Spring</b> · AbstractApplicationContext.refresh as a workflow example</p>
+<h3>Interview practice</h3><details><summary>Why make run final?</summary>It protects sequencing against subclass overrides. If parsing and validation vary independently, inject separate strategies to avoid a subclass for every combination.</details><details><summary>What fails on malformed input?</summary>Missing columns can cause an index error. Validate the schema and attach row numbers to errors. Use a CSV library for quoted fields.</details></article><article><small>16.23 &nbsp; / &nbsp; P1</small><h1>Visitor</h1><h2>Add portfolio operations</h2><p>An asset accepts a visitor and calls its type-specific overload. New operations become visitor implementations while the asset types remain stable.</p>
+<section><small>UML · SIMPLIFIED CLASS RELATIONSHIPS</small><p><b>Asset → Value</b> &nbsp; uses</p><b>Exposure ▷ Value</b> &nbsp; implements</section>
+<h3>Execution trace</h3><div class="steps"><span>1 · Asset refers to Stock</span><span>2 · Dispatch Stock.accept</span><span>3 · Select visit(Stock)</span><span>4 · Exposure returns 70</span></div>
+<button onclick="move(-1)">Back</button> <button onclick="play()">▶ Replay</button> <button onclick="move(1)">Step →</button>
+<pre>interface Asset { int accept(Value v); }
+interface Value {
+  int visit(Stock s);
+  int visit(Bond b);
+}
+record Stock(int units) implements Asset {
+  public int accept(Value v) { return v.visit(this); }
+}
+record Bond(int face) implements Asset {
+  public int accept(Value v) { return v.visit(this); }
+}
+static class Exposure implements Value {
+  public int visit(Stock s) { return s.units() * 10; }
+  public int visit(Bond b) { return b.face(); }
+}
+static int visit() {
+  Asset asset = new Stock(7);
+  return asset.accept(new Exposure());
+}</pre>
+<p><b>JDK</b> · javax.lang.model.element.ElementVisitor<br><b>Spring</b> · BeanDefinitionVisitor as a traversal analogy</p>
+<h3>Interview practice</h3><details><summary>Why does double dispatch work?</summary>Runtime dispatch selects Stock.accept. Inside it, this has static type Stock, so overload resolution selects visit(Stock). Runtime dispatch then picks Exposure’s implementation.</details><details><summary>What happens when you add an asset type?</summary>A required new overload forces every visitor to change. For a small closed hierarchy, a Java 21 exhaustive pattern switch can be simpler. Default methods can hide missing cases.</details></article><script>
+const pages=[...document.querySelectorAll('article')];let idx=0,pos=0,timer;
+function show(n){idx=(n+11)%11;pages.forEach((p,i)=>p.hidden=i!==idx);document.querySelector('select').selectedIndex=idx;pos=0;move(0);window.scrollTo(0,0)}
+function move(d,auto=false){if(!auto)clearInterval(timer);pos=Math.max(0,Math.min(3,pos+d));pages[idx].querySelectorAll('span').forEach((s,i)=>s.classList.toggle('active',i===pos));if(pos===3)clearInterval(timer)}
+function play(){pos=0;move(0);timer=setInterval(()=>move(1,true),1150)}
+show(0)
+</script></html>

@@ -1,0 +1,20 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: trade-apps
+  namespace: trade
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values:
+      - gateway
+      - authentication
+      - trade-service
+      - notification
+  endpoints:
+  - port: http
+    path: /actuator/prometheus

@@ -1,0 +1,36 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Concurrency Lab</title>
+<style>body{max-width:780px;margin:6vh auto;padding:16px;background:#101c30;color:#eef5ff;font:18px/1.55 system-ui}small,strong{color:#6de3c6}select,button{padding:12px;border:0;border-radius:7px;font:inherit;background:#def4fb;color:#10223a;margin:4px}select,progress{width:98%}progress{accent-color:#6de3c6}article{background:#1b304b;padding:20px;border-radius:16px;margin:20px 0;min-height:180px}li:last-child{color:#81fada;font-weight:bold}button:disabled{opacity:.45}</style>
+<small>JAVA / MODULE 10 / PART 06</small><h1>Concurrency lab</h1>
+<select id="topic" aria-label="Topic"></select><p>Predict the next event, then advance one step. Each trace illustrates one possible execution.</p>
+<progress id="meter"></progress><article aria-live="polite"><strong id="count"></strong><ol id="events"></ol></article>
+<button id="reset">Reset</button><button id="prev">Back</button><button id="next">Step →</button><button id="play">Play</button>
+<script>
+const data=`Atomic classes|One slot remains. A reads 1.|B reads 1.|A wins CAS 1 → 0.|B fails CAS 1 → 0, rereads 0 and declines.
+AtomicStampedReference|A observes X at stamp 7.|B installs Y at 8.|B restores X at 9.|A expects X at 7. CAS fails despite identical reference.
+LongAdder|Two stripes contain 0 and 0. Reader samples first as 0.|A adds 2 to first. Total 2.|B adds 3 to second. Total 5.|Reader samples second as 3 and reports 3. Actual totals were 0, 2 and 5.
+LongAccumulator|Max identity is MIN_VALUE.|A records −8.|B records −3 in another cell.|After writers finish, max is −3. Identity 0 would give the wrong result.
+AbstractQueuedSynchronizer|A holds a nonfair mutex.|B fails acquisition, queues and parks.|A releases and signals B.|C barges before B runs.|B retries and must wait again.
+Concurrent collections|A sees no trade T.|B also sees no T.|A wins putIfAbsent(T, pending).|B sees existing pending and skips processing.
+False sharing|Core A writes x in line L.|Core B writes independent y in L, obtaining ownership.|A writes x again and needs L back.|Separating hot fields can avoid this exchange.
+Cache coherence|Both cores hold clean copies of a line.|A obtains exclusive write access and invalidates B’s copy.|A updates price.|B requests the line on its next hardware read. Java still needs synchronization.
+Memory barriers|Writer sets payload to 42.|Writer release-stores ready=true.|Reader acquire-loads true from that store.|Reader observes 42 with no other writers.
+Safe publication|A builds immutable Quote(101).|A puts it into a blocking queue.|B takes that quote.|B sees initialized fields. Later mutations need their own protocol.
+Double-checked locking|A and B read volatile null.|A enters lock, checks again and constructs.|A publishes and releases lock.|B enters and rechecks. It reuses A’s instance.
+Thread confinement|A owns a mutable batch.|A creates an immutable copy.|A enqueues the copy.|B reads the copy while A clears its private batch.
+Lock-free programming|A reads head H.|B successfully pushes K.|A fails CAS using H.|B can keep winning. System progress permits A to starve.
+Wait-free programming|Single writer computes a local value.|Readers keep sampling an atomic register.|Writer stores once without retry.|Under a bounded register model the writer finishes in bounded own steps.
+Producer-consumer problem|Queue capacity 1 contains T1.|Producer calls put(T2) and waits.|Consumer takes T1.|Producer resumes and inserts T2.
+Thread-safe singleton|A first accesses Holder.INSTANCE.|JVM starts holder initialization.|B also accesses the holder and waits.|Initialization succeeds. Both see the same object in this class loader.
+Bounded concurrency|Two permits available.|A and B acquire both.|C fails tryAcquire and defers.|A finishes and releases. C can retry.
+Backpressure|Subscriber requests 2.|Publisher emits T1 and T2.|Demand reaches 0. T3 waits.|T1 finishes and subscriber requests 1.|Publisher may emit T3.`.split('\n').map(x=>x.split('|'))
+const el=id=>document.getElementById(id)
+data.forEach(([name],i)=>el('topic').add(new Option('10.'+(53+i)+'  '+name,i)))
+let i=1,timer
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+function render(){let a=data[+el('topic').value].slice(1);el('meter').max=a.length;el('meter').value=i;el('count').textContent='Step '+i+' / '+a.length;el('events').replaceChildren(...a.slice(0,i).map(s=>{let li=document.createElement('li');li.textContent=s;return li}));el('prev').disabled=i===1;el('next').disabled=el('play').disabled=i===a.length;if(i===a.length)stop()}
+el('topic').onchange=el('reset').onclick=()=>{stop();i=1;render()}
+el('prev').onclick=()=>{stop();i--;render()}
+el('next').onclick=()=>{stop();i++;render()}
+el('play').onclick=()=>{if(timer)return stop();el('play').textContent='Pause';timer=setInterval(()=>{i++;render()},2000)}
+render()
+</script>
